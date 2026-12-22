@@ -128,9 +128,9 @@ NATURAL_CHAT_RULES = (
 
 def _normalized_reply_lines(value: str):
     """Return readable sentence fragments for repeat checks, ignoring punctuation and emoji."""
-    fragments = re.split(r"(?<=[.!?。！？])\\s+|[\\r\\n]+", value or "")
+    fragments = re.split(r"(?<=[.!?。！？])\s+|[\r\n]+", value or "")
     for fragment in fragments:
-        normalized = re.sub(r"[^\\w]+", " ", fragment.casefold(), flags=re.UNICODE).strip()
+        normalized = re.sub(r"[^\w]+", " ", fragment.casefold(), flags=re.UNICODE).strip()
         if len(normalized) >= 18:
             yield normalized
 
@@ -142,11 +142,11 @@ def _reuses_recent_line(candidate: str, history=None) -> bool:
     for item in (history or [])[-20:]:
         if item.get("role") == "assistant":
             previous = str(item.get("content", ""))
-            previous_replies.append(re.sub(r"[^\\w]+", " ", previous.casefold(), flags=re.UNICODE).strip())
+            previous_replies.append(re.sub(r"[^\w]+", " ", previous.casefold(), flags=re.UNICODE).strip())
             previous_lines.extend(_normalized_reply_lines(previous))
 
     normalized_candidate = re.sub(
-        r"[^\\w]+", " ", (candidate or "").casefold(), flags=re.UNICODE
+        r"[^\w]+", " ", (candidate or "").casefold(), flags=re.UNICODE
     ).strip()
     if normalized_candidate and normalized_candidate in previous_replies:
         return True
