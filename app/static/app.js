@@ -1,6 +1,9 @@
 const $=id=>document.getElementById(id);
 let activeUser=null;
 let quickReplies=[];
+let allThreads=[];
+let replyToMessage=null;
+let messageCache=[];
 
 async function api(url,opts={}){
   const response=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});
@@ -48,12 +51,16 @@ async function loadSetup(){
 }
 async function loadThreads(){
   const threads=await api('/api/threads');
-  $('threads').innerHTML=threads.length?threads.map(item=>'<button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+'</small></button>').join(''):'<p class="muted">No Instagram conversations yet.</p>';
+  allThreads=threads;
+  const query=($('thread-search')?.value||'').trim().toLocaleLowerCase();
+  const visible=threads.filter(item=>[item.user,item.display_name,item.last_message].some(value=>String(value||'').toLocaleLowerCase().includes(query)));
+  $('threads').innerHTML=visible.length?visible.map(item=>'<button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+'</small></button>').join(''):'<p class="muted">No Instagram conversations yet.</p>';
   document.querySelectorAll('[data-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.user));
 }
 async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
+  $('message-search').disabled=false;$('thread-refresh').disabled=false;
   ['reply-text','reply-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   await loadThreads();
@@ -62,11 +69,17 @@ async function loadThread(){
   if(!activeUser)return;
   try{
     const [messages]=await Promise.all([api('/api/conversations/'+encodeURIComponent(activeUser)),loadMedia()]);
-    $('thread').innerHTML=messages.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+safe(item.text)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small></div></div>').join('')||'<p class="muted">No messages in this conversation.</p>';
+    messageCache=messages;
+    const query=($('message-search').value||'').trim().toLocaleLowerCase();
+    const visible=messages.filter(item=>!query||String(item.text||'').toLocaleLowerCase().includes(query));
+    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+safe(item.text)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small><div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button></div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
+    document.querySelectorAll('[data-copy-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.copyMessage));if(item)navigator.clipboard?.writeText(item.text).catch(()=>showError(new Error('Clipboard unavailable')))});
+    document.querySelectorAll('[data-reply-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.replyMessage));if(item){replyToMessage=item;$('reply-context').hidden=false;$('reply-context').innerHTML='<strong>Replying to '+safe(item.direction==='out'?'your message':'contact')+':</strong> '+safe(item.text.slice(0,180))+' <button type="button" id="clear-reply">×</button>';$('clear-reply').onclick=clearReply;$('reply-text').focus()}});
     $('thread').scrollTop=$('thread').scrollHeight;
   }catch(error){$('thread').textContent=error.message}
 }
-async function loadContact(){
+async function clearReply(){replyToMessage=null;$('reply-context').hidden=true;$('reply-context').textContent=''}
+function loadContact(){
   if(!activeUser)return;
   const contacts=await api('/api/contacts');
   const contact=contacts.find(item=>item.user_id===activeUser)||{};
@@ -266,6 +279,11 @@ $('check-quota').onclick=loadPublishingQuota;
 $('bot').onchange=event=>control('bot_enabled',event.target.checked);
 $('human').onchange=event=>control('human_takeover',event.target.checked);
 $('refresh').onclick=load;
+$('thread-search').oninput=()=>loadThreads().catch(showError);
+$('message-search').oninput=()=>{if(activeUser)loadThread()};
+$('thread-refresh').onclick=()=>loadThread();
+$('reply-text').oninput=updateComposerCount;
+function updateComposerCount(){$('composer-count').textContent=$('reply-text').value.length+' / 1500'}
 $('test').onsubmit=async event=>{
   event.preventDefault();
   const text=$('prompt').value.trim();if(!text)return;
@@ -283,8 +301,9 @@ $('reply').onsubmit=async event=>{
   const text=$('reply-text').value.trim();if(!activeUser||!text)return;
   $('reply-send').disabled=true;
   try{
-    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/reply',{method:'POST',body:JSON.stringify({message:text})});
-    $('reply-text').value='';
+    const outgoing=replyToMessage?'↪ Reply to: '+replyToMessage.text.slice(0,180)+'\n\n'+text:text;
+    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/reply',{method:'POST',body:JSON.stringify({message:outgoing})});
+    $('reply-text').value='';clearReply();updateComposerCount();
     await loadThread();await loadThreads();
   }catch(error){showError(error)}
   finally{$('reply-send').disabled=false}
@@ -317,4 +336,4 @@ $('faq-form').onsubmit=async event=>{
 };
 
 load();
-setInterval(()=>{load().catch(console.error);if(activeUser)loadThread()},15000);
+setInterval(()=>{loadThreads().catch(console.error);if(activeUser)loadThread().catch(console.error)},5000);
