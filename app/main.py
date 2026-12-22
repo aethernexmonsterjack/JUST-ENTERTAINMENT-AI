@@ -155,6 +155,11 @@ class AdminUserUpdatePayload(BaseModel):
     password: str | None = Field(default=None, min_length=12, max_length=128)
 
 
+class AdminPasswordChangePayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class SafepayCheckoutPayload(BaseModel):
     email: str = Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -584,6 +589,44 @@ def dashboard(req: Request):
 def current_admin_profile(req: Request):
     claims = admin(req)
     return {"username": claims["u"], "role": claims["role"], "is_bootstrap_owner": bool(claims.get("bootstrap"))}
+
+
+@app.post("/api/me/password")
+def change_own_admin_password(
+    payload: AdminPasswordChangePayload,
+    req: Request,
+    response,
+    db: Session = Depends(get_db),
+):
+    claims = admin(req, "read")
+    protect_browser(req)
+    if claims.get("bootstrap"):
+        raise HTTPException(
+            status_code=409,
+            detail="The environment owner password is managed with ADMIN_PASSWORD in your host secrets.",
+        )
+    user = db.get(AdminUser, claims["admin_id"])
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Admin account is no longer active.")
+    if not verify_admin_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if hmac.compare_digest(payload.current_password.encode("utf-8"), payload.new_password.encode("utf-8")):
+        raise HTTPException(status_code=400, detail="Choose a password different from the current one.")
+    user.password_hash = hash_admin_password(payload.new_password)
+    user.session_version = int(user.session_version or 1) + 1
+    db.commit()
+    audit(db, "admin_password_changed", user.username)
+    new_claims = {
+        "u": user.username,
+        "admin_id": user.id,
+        "session_version": int(user.session_version or 1),
+    }
+    response.set_cookie(
+        "je_session", signer.dumps(new_claims), httponly=True,
+        secure=settings.environment.lower() == "production",
+        samesite="strict", max_age=43200, path="/",
+    )
+    return {"ok": True, "message": "Password changed. Other sessions have been revoked."}
 
 
 @app.get("/api/admin-users")
