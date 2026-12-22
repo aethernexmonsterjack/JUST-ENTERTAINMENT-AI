@@ -80,6 +80,8 @@ with engine.begin() as connection:
     if 'saved' not in columns:
         connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN saved BOOLEAN NOT NULL DEFAULT 0")
     contact_columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('contacts')}
+    if 'bot_enabled' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN bot_enabled BOOLEAN NOT NULL DEFAULT 1")
     if 'delay_enabled' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_enabled BOOLEAN NOT NULL DEFAULT 0")
     if 'delay_min_seconds' not in contact_columns:
@@ -143,6 +145,7 @@ class ContactPayload(BaseModel):
     tags: str | None = Field(default=None, max_length=500)
     blocked: bool | None = None
     opted_out: bool | None = None
+    bot_enabled: bool | None = None
     delay_enabled: bool | None = None
     delay_min_seconds: int | None = Field(default=None, ge=0, le=120)
     delay_max_seconds: int | None = Field(default=None, ge=0, le=120)
@@ -751,6 +754,7 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
             "tags": item.tags,
             "blocked": item.blocked,
             "opted_out": item.opted_out,
+            "bot_enabled": item.bot_enabled,
             "delay_enabled": item.delay_enabled,
             "delay_min_seconds": item.delay_min_seconds,
             "delay_max_seconds": item.delay_max_seconds,
@@ -1167,7 +1171,7 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             db.commit()
 
             auto_reaction = choose_message_reaction(text)
-            reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out)
+            reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out and contact.bot_enabled)
             if reaction_automation_enabled and auto_reaction and message.get("mid"):
                 try:
                     if await send_reaction(sender, str(message["mid"]), auto_reaction):
@@ -1183,6 +1187,7 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
                 and setting(db, "human_takeover", "false") != "true"
                 and not contact.blocked
                 and not contact.opted_out
+                and contact.bot_enabled
             )
             if not auto_enabled:
                 continue
