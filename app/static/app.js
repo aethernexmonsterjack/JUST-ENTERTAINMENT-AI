@@ -399,6 +399,7 @@ $('human').onchange=event=>control('human_takeover',event.target.checked);
 $('refresh').onclick=load;
 $('thread-search').oninput=()=>loadThreads().catch(showError);
 $('message-search').oninput=()=>{if(activeUser)loadThread()};
+$('message-filter').onchange=()=>{if(activeUser)loadThread()};
 $('thread-refresh').onclick=()=>loadThread();
 $('reply-text').oninput=updateComposerCount;
 function updateComposerCount(){$('composer-count').textContent=$('reply-text').value.length+' / 1500'}
