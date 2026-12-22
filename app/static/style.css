@@ -199,3 +199,8 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 @media(max-width:760px){.bulk-message-tools{align-items:stretch}.bulk-message-tools>*{flex:1}.bulk-message-tools select{width:100%}}
 
 .snooze-controls{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.snooze-controls button{font-size:11px;padding:7px 9px}.snooze-controls small{flex-basis:100%}
+
+
+/* Saved inbox views and expanded batch actions */
+.saved-view-tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px}.saved-view-tools select{min-width:0}.saved-view-tools button{font-size:10px;padding:7px}
+@media(max-width:420px){.saved-view-tools{grid-template-columns:1fr 1fr}.saved-view-tools select{grid-column:1/-1}}
