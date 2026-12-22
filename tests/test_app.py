@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.media import safe_media_url
-from app.meta_api import MetaAPIError, graph_base, is_public_https_url
+from app.meta_api import MetaAPIError, graph_base, is_public_https_url, parse_carousel_items
 from app.entertainment import reply
 
 client = TestClient(app)
@@ -62,3 +62,37 @@ def test_meta_graph_host_allowlist(monkeypatch):
         assert False, "invalid graph host must be rejected"
     except MetaAPIError:
         pass
+
+
+
+def test_carousel_validation_supports_ten_items_and_rejects_eleven():
+    import json
+
+    ten = [
+        {"media_type": "IMAGE", "media_url": f"https://cdn.example.com/{index}.jpg"}
+        for index in range(10)
+    ]
+    assert len(parse_carousel_items(json.dumps(ten))) == 10
+
+    eleven = ten + [{"media_type": "VIDEO", "media_url": "https://cdn.example.com/clip.mp4"}]
+    try:
+        parse_carousel_items(json.dumps(eleven))
+        assert False, "eleven carousel items must be rejected"
+    except MetaAPIError:
+        pass
+
+
+def test_carousel_rejects_unsupported_item_and_private_url():
+    import json
+
+    unsupported = [{"media_type": "REELS", "media_url": "https://cdn.example.com/clip.mp4"}] * 2
+    private_url = [
+        {"media_type": "IMAGE", "media_url": "https://cdn.example.com/a.jpg"},
+        {"media_type": "VIDEO", "media_url": "https://127.0.0.1/private.mp4"},
+    ]
+    for items in (unsupported, private_url):
+        try:
+            parse_carousel_items(json.dumps(items))
+            assert False, "invalid carousel item must be rejected"
+        except MetaAPIError:
+            pass
