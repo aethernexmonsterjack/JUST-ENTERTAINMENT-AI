@@ -3,6 +3,7 @@ let activeUser=null;
 let quickReplies=[];
 let allThreads=[];
 let selectedContacts=new Set();
+let selectedMessages=new Set();
 let replyToMessage=null;
 let messageCache=[];
 let typingIdleTimer=null;
@@ -132,6 +133,7 @@ async function loadThreads(){
   updateBulkContactCount();
 }
 async function openThread(user){
+  if(activeUser!==user){selectedMessages.clear();updateBulkMessageCount()}
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('message-filter').disabled=false;$('thread-refresh').disabled=false;
@@ -176,12 +178,19 @@ async function loadThread(){
     const query=($('message-search').value||'').trim().toLocaleLowerCase();
     const filter=$('message-filter')?.value||'all';
     const visible=messages.filter(item=>(!query||String(item.text||'').toLocaleLowerCase().includes(query))&&(filter==='all'||!!item[filter]));
-    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button><button type="button" data-pin-message="'+item.id+'">'+(item.pinned?'Unpin':'Pin')+'</button><button type="button" data-save-message="'+item.id+'">'+(item.saved?'Unsave':'Save')+'</button><button type="button" data-forward-message="'+item.id+'">Forward</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
+    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><label class="message-select" title="Select message"><input type="checkbox" data-select-message="'+item.id+'" '+(selectedMessages.has(item.id)?'checked':'')+' aria-label="Select message"></label><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button><button type="button" data-pin-message="'+item.id+'">'+(item.pinned?'Unpin':'Pin')+'</button><button type="button" data-save-message="'+item.id+'">'+(item.saved?'Unsave':'Save')+'</button><button type="button" data-forward-message="'+item.id+'">Forward</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
     document.querySelectorAll('[data-copy-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.copyMessage));if(item)navigator.clipboard?.writeText(item.text).catch(()=>showError(new Error('Clipboard unavailable')))});
     document.querySelectorAll('[data-reply-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.replyMessage));if(item){replyToMessage=item;$('reply-context').hidden=false;$('reply-context').innerHTML='<strong>Replying to '+safe(item.direction==='out'?'your message':'contact')+':</strong> '+safe(item.text.slice(0,180))+' <button type="button" id="clear-reply">×</button>';$('clear-reply').onclick=clearReply;$('reply-text').focus()}});
     document.querySelectorAll('[data-pin-message]').forEach(button=>button.onclick=()=>toggleMessageFlag(button.dataset.pinMessage,'pinned'));
     document.querySelectorAll('[data-save-message]').forEach(button=>button.onclick=()=>toggleMessageFlag(button.dataset.saveMessage,'saved'));
     document.querySelectorAll('[data-forward-message]').forEach(button=>button.onclick=()=>forwardMessage(button.dataset.forwardMessage));
+    document.querySelectorAll('[data-select-message]').forEach(input=>input.onchange=()=>{
+      const id=Number(input.dataset.selectMessage);
+      if(input.checked&&selectedMessages.size>=100){input.checked=false;showError(new Error('Select up to 100 messages per batch.'));return}
+      if(input.checked)selectedMessages.add(id);else selectedMessages.delete(id);
+      updateBulkMessageCount();
+    });
+    updateBulkMessageCount();
     renderReactionPickers();
     renderEmojiAndStickers();
     document.querySelectorAll('[data-react-message]').forEach(button=>{if(!button.onclick)button.onclick=()=>sendMessageReaction(button)});
@@ -482,6 +491,36 @@ $('bulk-contact-apply').onclick=async()=>{
 $('message-search').oninput=()=>{if(activeUser)loadThread()};
 $('message-filter').onchange=()=>{if(activeUser)loadThread()};
 $('thread-refresh').onclick=()=>loadThread();
+function updateBulkMessageCount(){
+  $('bulk-message-count').textContent=selectedMessages.size+' selected';
+  $('bulk-message-select-visible').disabled=!activeUser;
+  $('bulk-message-apply').disabled=!activeUser||selectedMessages.size===0;
+  $('bulk-message-clear').disabled=selectedMessages.size===0;
+  const visible=[...document.querySelectorAll('[data-select-message]')];
+  $('bulk-message-select-visible').checked=visible.length>0&&visible.every(input=>input.checked);
+  $('bulk-message-select-visible').indeterminate=visible.some(input=>input.checked)&&!$('bulk-message-select-visible').checked;
+}
+$('bulk-message-select-visible').onchange=event=>{
+  document.querySelectorAll('[data-select-message]').forEach(input=>{
+    const shouldSelect=event.target.checked&&selectedMessages.size<100;
+    input.checked=shouldSelect;
+    if(shouldSelect)selectedMessages.add(Number(input.dataset.selectMessage));else selectedMessages.delete(Number(input.dataset.selectMessage));
+  });
+  updateBulkMessageCount();
+};
+$('bulk-message-clear').onclick=()=>{selectedMessages.clear();loadThread().catch(showError)};
+$('bulk-message-apply').onclick=async()=>{
+  const ids=[...selectedMessages];if(!ids.length)return;
+  const action=$('bulk-message-action').value;
+  const payload=action==='pin'?{pinned:true}:action==='unpin'?{pinned:false}:action==='save'?{saved:true}:{saved:false};
+  if(!confirm('Apply '+action+' to '+ids.length+' selected message(s)?'))return;
+  const button=$('bulk-message-apply');button.disabled=true;
+  try{
+    const result=await api('/api/messages/bulk/flags',{method:'POST',body:JSON.stringify({message_ids:ids,...payload})});
+    selectedMessages.clear();alert(result.updated+' message(s) updated.');await loadThread();
+  }catch(error){showError(error)}
+  finally{updateBulkMessageCount()}
+};
 $('reply-text').oninput=updateComposerCount;
 function updateComposerCount(){$('composer-count').textContent=$('reply-text').value.length+' / 1500'}
 $('test').onsubmit=async event=>{
