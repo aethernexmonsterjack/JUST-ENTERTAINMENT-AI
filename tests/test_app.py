@@ -386,3 +386,19 @@ def test_transcription_uses_detected_audio_mime(monkeypatch):
 
     assert result == "hello"
     assert captured["files"]["file"] == ("voice.mp4", b"audio", "audio/mp4")
+
+
+
+def test_archive_search_and_export_require_admin_login():
+    assert client.get("/api/search?q=hello").status_code == 401
+    assert client.get("/api/export").status_code == 401
+
+
+def test_archive_search_rejects_too_short_query_after_login():
+    from app.config import settings
+    from app.main import signer
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.get("/api/search?q=x")
+        assert response.status_code == 422
