@@ -114,3 +114,11 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 ## Per-contact bot switch
 - Each Instagram contact has an independent Auto-replies ON switch in the admin inbox. Turning it off stops automated replies and automatic reactions for that contact only; manual admin replies remain available.
 - The switch defaults ON for existing and new contacts. Global bot pause, human takeover, block and opt-out controls still take precedence.
+
+
+## Admin voice-note recording
+- The admin inbox can record a voice note in the browser, preview it locally, and send it as an Instagram audio attachment.
+- Uploads are restricted to supported audio MIME types and a 20 MB maximum; recording automatically stops after two minutes. The admin route requires a valid session and same-origin browser request checks.
+- Voice files are stored under `MEDIA_UPLOAD_DIR` (default `./data/uploads`) and exposed through unguessable 128-bit media tokens so Meta can fetch them without an admin login. Keep this directory on persistent storage and protect it from public directory listing.
+- The app must be reachable over public HTTPS for Meta to fetch a recorded voice note. Meta may reject particular codecs, recipients or sends outside the allowed messaging window; successful delivery is only shown after Meta accepts the request. Browser microphone permission and a secure context are required.
+- Configure a persistent Railway volume or equivalent and set `MEDIA_UPLOAD_DIR` to a path on that volume before using recorded voice notes in production. This feature does not bypass Meta permissions or guarantee transcription of outbound audio.
