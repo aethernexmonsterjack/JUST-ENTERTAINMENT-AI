@@ -239,7 +239,7 @@ def _reuses_recent_line(candidate: str, history=None) -> bool:
     new_lines = list(_normalized_reply_lines(candidate))
     previous_lines = []
     previous_replies = []
-    for item in (history or [])[-20:]:
+    for item in (history or [])[-62:]:
         if item.get("role") == "assistant":
             previous = str(item.get("content", ""))
             previous_replies.append(re.sub(r"[^\w]+", " ", previous.casefold(), flags=re.UNICODE).strip())
@@ -349,7 +349,7 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
         + "Do not announce the selected style or the language you detected."
     )
     messages = [{"role": "system", "content": system_message}]
-    for item in (history or [])[-20:]:
+    for item in (history or [])[-62:]:
         role = "assistant" if item.get("role") == "assistant" else "user"
         content = str(item.get("content", ""))[:1500]
         if content:
