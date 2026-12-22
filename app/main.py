@@ -962,10 +962,8 @@ async def ai_creator_assistant(payload: CreatorAssistantPayload, req: Request):
         "content_calendar": "Create a practical 7-day Instagram content calendar with format, topic, hook and suggested CTA for each day.",
     }
     prompt = (
-        "Creator task: " + task_instructions[payload.task] + "
-"
-        + "Brand brief / topic: " + payload.brief.strip() + "
-"
+        "Creator task: " + task_instructions[payload.task] + "\n"
+        + "Brand brief / topic: " + payload.brief.strip() + "\n"
         + "Tone: " + payload.tone + ".
 "
         + "Write original platform-appropriate content. Do not claim guaranteed views, followers or sales. "
@@ -1232,9 +1230,7 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
 
             incoming = text or "User sent media."
             if descriptions:
-                incoming += "
-" + "
-".join(descriptions)
+                incoming += "\n" + "\n".join(descriptions)
             db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
             db.add(ProcessedWebhookEvent(event_id=event_id))
             db.commit()
