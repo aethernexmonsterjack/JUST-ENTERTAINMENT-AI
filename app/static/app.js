@@ -1,14 +1,176 @@
-const $=id=>document.getElementById(id);let activeUser=null;
-async function api(url,opts={}){const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});if(!r.ok){let t=await r.text();throw Error(t||('HTTP '+r.status))}return r.json()}
-function safe(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function time(s){try{return new Date(s).toLocaleString()}catch{return ''}}
-async function load(){try{const d=await api('/api/dashboard');$('total').textContent=d.total;$('incoming').textContent=d.incoming;$('ai').textContent=d.ai_configured?'Connected':'Built-in only';$('ig').textContent=d.instagram_configured?'Configured':'Setup needed';$('bot').checked=d.bot_enabled;$('human').checked=d.human_takeover;const ms=await api('/api/messages');$('rows').innerHTML=ms.map(m=>`<tr><td>${safe(m.user)}</td><td>${safe(m.direction)}</td><td>${safe(m.text)}</td><td>${time(m.time)}</td></tr>`).join('');await loadThreads()}catch(e){console.error(e)}}
-async function loadThreads(){const ts=await api('/api/threads');$('threads').innerHTML=ts.length?ts.map(t=>`<button class='thread-item ${activeUser===t.user?'selected':''}' data-user='${safe(t.user)}'><strong>${safe(t.user)}</strong><span>${safe(t.last_message)}</span><small>${time(t.time)}</small></button>`).join(''):'<p class="muted">No Instagram conversations yet.</p>';document.querySelectorAll('[data-user]').forEach(b=>b.onclick=()=>openThread(b.dataset.user))}
-async function openThread(user){activeUser=user;$('thread-title').textContent='Conversation · '+user;$('reply-text').disabled=false;$('reply-send').disabled=false;await loadThread();await loadThreads()}
-async function loadThread(){if(!activeUser)return;try{await loadMedia();const ms=await api('/api/conversations/'+encodeURIComponent(activeUser));$('thread').innerHTML=ms.map(m=>`<div class='message-row ${m.direction==='out'?'right':''}'><div class='bubble ${m.direction==='out'?'out':'in'}'>${safe(m.text)}<small>${time(m.time)}${m.handed_off?' · send failed':''}</small></div></div>`).join('')||'<p class="muted">No messages in this conversation.</p>';$('thread').scrollTop=$('thread').scrollHeight}catch(e){$('thread').textContent=e.message}}
-async function control(k,v){try{await api('/api/control',{method:'POST',body:JSON.stringify({[k]:v})})}catch(e){alert(e.message);load()}}
-$('bot').onchange=e=>control('bot_enabled',e.target.checked);$('human').onchange=e=>control('human_takeover',e.target.checked);$('refresh').onclick=load;
-$('test').onsubmit=async e=>{e.preventDefault();const t=$('prompt').value.trim();if(!t)return;$('prompt').value='';$('chat').insertAdjacentHTML('beforeend',`<div class='message-row right'><div class='bubble out'>${safe(t)}</div></div>`);try{const r=await api('/api/test-chat',{method:'POST',body:JSON.stringify({message:t})});$('chat').insertAdjacentHTML('beforeend',`<div class='message-row'><div class='bubble bot'>${safe(r.reply)}</div></div>`);$('chat').scrollTop=$('chat').scrollHeight;load()}catch(err){$('chat').insertAdjacentHTML('beforeend',`<p class='muted'>${safe(err.message)}</p>`)}};
-$('reply').onsubmit=async e=>{e.preventDefault();const t=$('reply-text').value.trim();if(!activeUser||!t)return;$('reply-send').disabled=true;try{await api('/api/conversations/'+encodeURIComponent(activeUser)+'/reply',{method:'POST',body:JSON.stringify({message:t})});$('reply-text').value='';await loadThread();await loadThreads()}catch(err){alert('Reply failed: '+err.message)}finally{$('reply-send').disabled=false}};
-load();setInterval(()=>{load();if(activeUser)loadThread()},12000);
-async function loadMedia(){if(!activeUser)return;try{const items=await api('/api/conversations/'+encodeURIComponent(activeUser)+'/media');$('media-grid').innerHTML=items.length?items.map(m=>{let preview='';if(m.type==='image'||m.type==='story_mention')preview='<img loading="lazy" src="'+safe(m.url)+'" alt="Instagram image preview">';else if(m.type==='video'||m.type==='reel')preview='<video controls preload="metadata" src="'+safe(m.url)+'"></video>';else if(m.type==='audio'||m.type==='voice')preview='<audio controls preload="metadata" src="'+safe(m.url)+'"></audio>';else preview='<a target="_blank" rel="noopener" href="'+safe(m.url)+'">Open attachment</a>';return '<article class="media-card"><div class="media-kind">'+safe(m.type.toUpperCase())+'</div>'+preview+'<p>'+safe(m.analysis)+'</p><small>'+time(m.time)+'</small></article>'}).join(''):'<p class="muted">No media received in this conversation.</p>'}catch(e){$('media-grid').textContent=e.message}}
+const $=id=>document.getElementById(id);
+let activeUser=null;
+let quickReplies=[];
+
+async function api(url,opts={}){
+  const response=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});
+  if(!response.ok){
+    let detail='HTTP '+response.status;
+    try{const body=await response.json();detail=body.detail||detail;if(typeof detail!=='string')detail=JSON.stringify(detail)}catch{}
+    throw Error(detail);
+  }
+  return response.json();
+}
+function safe(value){
+  return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+}
+function time(value){try{return value?new Date(value).toLocaleString():''}catch{return ''}}
+function mediaUrl(value){
+  try{
+    const url=new URL(value);
+    const host=url.hostname.toLowerCase();
+    const allowed=['facebook.com','fbcdn.net','fbsbx.com','cdninstagram.com'];
+    return url.protocol==='https:'&&allowed.some(domain=>host===domain||host.endsWith('.'+domain))?url.href:'';
+  }catch{return ''}
+}
+function showError(error){alert(error?.message||String(error))}
+async function load(){
+  try{
+    const data=await api('/api/dashboard');
+    $('total').textContent=data.total;
+    $('incoming').textContent=data.incoming;
+    $('contacts').textContent=data.contacts;
+    $('media-count').textContent=data.media;
+    $('ai').textContent=data.ai_configured?'Connected':'Built-in only';
+    $('ig').textContent=data.instagram_configured?'Configured':'Setup needed';
+    $('bot').checked=data.bot_enabled;
+    $('human').checked=data.human_takeover;
+    const messages=await api('/api/messages');
+    $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
+    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity()]);
+  }catch(error){console.error(error)}
+}
+async function loadSetup(){
+  const data=await api('/api/setup/checklist');
+  $('webhook-url').textContent='Webhook URL: '+data.webhook_url;
+  $('copy-webhook').onclick=()=>navigator.clipboard?.writeText(data.webhook_url).then(()=>alert('Webhook URL copied')).catch(()=>showError(new Error('Clipboard unavailable')));
+  $('setup-items').innerHTML=data.items.map(item=>'<div class="check-item"><span class="'+(item.configured?'ok':'missing')+'">'+(item.configured?'✓':'!')+'</span><span>'+safe(item.label)+'</span><small>'+(item.configured?'Configured':'Needs setup')+'</small></div>').join('');
+}
+async function loadThreads(){
+  const threads=await api('/api/threads');
+  $('threads').innerHTML=threads.length?threads.map(item=>'<button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+'</small></button>').join(''):'<p class="muted">No Instagram conversations yet.</p>';
+  document.querySelectorAll('[data-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.user));
+}
+async function openThread(user){
+  activeUser=user;
+  $('thread-title').textContent='Conversation · '+user;
+  ['reply-text','reply-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','save-contact'].forEach(id=>$(id).disabled=false);
+  await Promise.all([loadThread(),loadContact()]);
+  await loadThreads();
+}
+async function loadThread(){
+  if(!activeUser)return;
+  try{
+    const [messages]=await Promise.all([api('/api/conversations/'+encodeURIComponent(activeUser)),loadMedia()]);
+    $('thread').innerHTML=messages.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+safe(item.text)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small></div></div>').join('')||'<p class="muted">No messages in this conversation.</p>';
+    $('thread').scrollTop=$('thread').scrollHeight;
+  }catch(error){$('thread').textContent=error.message}
+}
+async function loadContact(){
+  if(!activeUser)return;
+  const contacts=await api('/api/contacts');
+  const contact=contacts.find(item=>item.user_id===activeUser)||{};
+  $('contact-id').textContent=activeUser;
+  $('contact-name').value=contact.display_name||'';
+  $('contact-tags').value=contact.tags||'';
+  $('contact-note').value=contact.note||'';
+  $('contact-blocked').checked=!!contact.blocked;
+  $('contact-optout').checked=!!contact.opted_out;
+}
+async function loadMedia(){
+  if(!activeUser)return;
+  const items=await api('/api/conversations/'+encodeURIComponent(activeUser)+'/media');
+  $('media-grid').innerHTML=items.length?items.map(item=>{
+    const url=mediaUrl(item.url);
+    let preview='<p class="muted">Preview unavailable or media link expired.</p>';
+    if(url&&(item.type==='image'||item.type==='story_mention'))preview='<img loading="lazy" src="'+safe(url)+'" alt="Instagram media">';
+    else if(url&&(item.type==='video'||item.type==='reel'))preview='<video controls preload="metadata" src="'+safe(url)+'"></video>';
+    else if(url&&(item.type==='audio'||item.type==='voice'))preview='<audio controls preload="metadata" src="'+safe(url)+'"></audio>';
+    return '<article class="media-card"><div class="media-kind">'+safe(item.type.toUpperCase())+'</div>'+preview+'<p>'+safe(item.analysis)+'</p><small>'+safe(time(item.time))+'</small></article>';
+  }).join(''):'<p class="muted">No media received in this conversation.</p>';
+}
+async function control(key,value){
+  try{await api('/api/control',{method:'POST',body:JSON.stringify({[key]:value})})}
+  catch(error){showError(error);load()}
+}
+async function loadQuickReplies(){
+  quickReplies=await api('/api/quick-replies');
+  $('quick-list').innerHTML=quickReplies.map(item=>'<div class="management-item"><div><strong>'+safe(item.title)+'</strong><p>'+safe(item.body)+'</p></div><button class="danger" data-delete-quick="'+item.id+'">Delete</button></div>').join('')||'<p class="muted">No saved replies yet.</p>';
+  $('quick-reply-chips').innerHTML=quickReplies.map(item=>'<button type="button" class="chip" data-insert-quick="'+item.id+'">'+safe(item.title)+'</button>').join('');
+  document.querySelectorAll('[data-insert-quick]').forEach(button=>button.onclick=()=>{
+    const item=quickReplies.find(reply=>reply.id===Number(button.dataset.insertQuick));
+    if(item){$('reply-text').value=item.body;$('reply-text').focus()}
+  });
+  document.querySelectorAll('[data-delete-quick]').forEach(button=>button.onclick=async()=>{
+    try{await api('/api/quick-replies/'+button.dataset.deleteQuick,{method:'DELETE'});await loadQuickReplies()}
+    catch(error){showError(error)}
+  });
+}
+async function loadFaqs(){
+  const items=await api('/api/faqs');
+  $('faq-list').innerHTML=items.map(item=>'<div class="management-item"><div><strong>'+safe(item.keywords)+'</strong><p>'+safe(item.response)+'</p><small>'+(item.enabled?'Active':'Disabled')+'</small></div><button class="danger" data-delete-faq="'+item.id+'">Delete</button></div>').join('')||'<p class="muted">No FAQ automations yet.</p>';
+  document.querySelectorAll('[data-delete-faq]').forEach(button=>button.onclick=async()=>{
+    try{await api('/api/faqs/'+button.dataset.deleteFaq,{method:'DELETE'});await loadFaqs()}
+    catch(error){showError(error)}
+  });
+}
+async function loadActivity(){
+  const items=await api('/api/activity');
+  $('activity-list').innerHTML=items.map(item=>'<div class="activity-item"><strong>'+safe(item.action)+'</strong><span>'+safe(item.details)+'</span><small>'+safe(time(item.time))+'</small></div>').join('')||'<p class="muted">No admin actions recorded yet.</p>';
+}
+
+$('bot').onchange=event=>control('bot_enabled',event.target.checked);
+$('human').onchange=event=>control('human_takeover',event.target.checked);
+$('refresh').onclick=load;
+$('test').onsubmit=async event=>{
+  event.preventDefault();
+  const text=$('prompt').value.trim();if(!text)return;
+  $('prompt').value='';
+  $('chat').insertAdjacentHTML('beforeend','<div class="message-row right"><div class="bubble out">'+safe(text)+'</div></div>');
+  try{
+    const result=await api('/api/test-chat',{method:'POST',body:JSON.stringify({message:text})});
+    $('chat').insertAdjacentHTML('beforeend','<div class="message-row"><div class="bubble bot">'+safe(result.reply)+'</div></div>');
+    $('chat').scrollTop=$('chat').scrollHeight;
+    await load();
+  }catch(error){$('chat').insertAdjacentHTML('beforeend','<p class="muted">'+safe(error.message)+'</p>')}
+};
+$('reply').onsubmit=async event=>{
+  event.preventDefault();
+  const text=$('reply-text').value.trim();if(!activeUser||!text)return;
+  $('reply-send').disabled=true;
+  try{
+    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/reply',{method:'POST',body:JSON.stringify({message:text})});
+    $('reply-text').value='';
+    await loadThread();await loadThreads();
+  }catch(error){showError(error)}
+  finally{$('reply-send').disabled=false}
+};
+$('save-contact').onclick=async()=>{
+  if(!activeUser)return;
+  const payload={
+    display_name:$('contact-name').value,
+    tags:$('contact-tags').value,
+    note:$('contact-note').value,
+    blocked:$('contact-blocked').checked,
+    opted_out:$('contact-optout').checked
+  };
+  try{await api('/api/contacts/'+encodeURIComponent(activeUser),{method:'PUT',body:JSON.stringify(payload)});await loadThreads();alert('Contact settings saved')}
+  catch(error){showError(error)}
+};
+$('quick-form').onsubmit=async event=>{
+  event.preventDefault();
+  try{
+    await api('/api/quick-replies',{method:'POST',body:JSON.stringify({title:$('quick-title').value,body:$('quick-body').value})});
+    $('quick-form').reset();await loadQuickReplies();
+  }catch(error){showError(error)}
+};
+$('faq-form').onsubmit=async event=>{
+  event.preventDefault();
+  try{
+    await api('/api/faqs',{method:'POST',body:JSON.stringify({keywords:$('faq-keywords').value,response:$('faq-response').value,enabled:true})});
+    $('faq-form').reset();await loadFaqs();
+  }catch(error){showError(error)}
+};
+
+load();
+setInterval(()=>{load().catch(console.error);if(activeUser)loadThread()},15000);
