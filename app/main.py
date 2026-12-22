@@ -27,7 +27,7 @@ from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
 from app.instagram import send_attachment, send_reaction, send_text, send_typing_action
-from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio, voice_extension_for_mime
+from app.media import download_media, inspect_image, inspect_video, normalize_voice_audio, safe_media_url, transcribe_audio, voice_extension_for_mime
 from app.meta_api import (
     MetaAPIError,
     get_account_insights,
@@ -707,10 +707,15 @@ async def send_recorded_voice(
         chunks.append(chunk)
     if not total:
         raise HTTPException(status_code=400, detail="Voice note is empty.")
+    try:
+        audio_data, audio_mime, extension = normalize_voice_audio(b"".join(chunks), upload.content_type or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=415, detail=str(exc))
     token = uuid.uuid4().hex
     path = VOICE_UPLOAD_DIR / (token + extension)
-    path.write_bytes(b"".join(chunks))
-    media_url = str(req.base_url).rstrip("/") + "/media/" + token
+    path.write_bytes(audio_data)
+    public_origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
+    media_url = public_origin + "/media/" + token
     if not is_public_https_url(media_url):
         path.unlink(missing_ok=True)
         raise HTTPException(status_code=503, detail="Voice sending requires this app to have a public HTTPS URL.")
@@ -720,7 +725,7 @@ async def send_recorded_voice(
         raise HTTPException(status_code=502, detail="Meta did not accept this audio format or URL. Try a supported audio format and check messaging permissions.")
     db.add(Message(user_id=user_id, direction="out", text="[AUDIO attachment] " + media_url))
     db.commit()
-    audit(db, "manual_voice_note_sent", user_id + ":" + extension)
+    audit(db, "manual_voice_note_sent", user_id + ":" + extension + ":" + audio_mime)
     return {"ok": True, "media_url": media_url}
 
 
