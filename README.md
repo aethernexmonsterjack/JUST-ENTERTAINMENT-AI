@@ -68,3 +68,12 @@ The publishing implementation currently uses simple public-URL media fetching, s
 
 ## AI Creator Assistant
 The admin-only Creator Assistant uses the configured AI provider to draft three caption alternatives, grouped hashtag suggestions, short-form Reel scripts, Story frames and a 7-day content calendar. Generated text is a draft for an admin to review/edit; it is not automatically posted. This feature requires `AI_API_KEY` and a chat-completions compatible model.
+
+
+## Adaptive chat personality
+- Replies adapt automatically to context: short for quick banter, normal for everyday chat, and longer when the user asks for detail or needs a thoughtful response.
+- The assistant mirrors the user's language and language mix, avoids recycled lines, and adjusts its tone to the selected personality.
+- Emoji and Unicode symbol use is mood-aware and optional. The built-in style examples include cute, affectionate, flirty, dark, aesthetic and playful emoji groups; emojis are varied rather than forced into every message.
+- Adult-coded flirt emojis are permitted only in appropriate consensual adult-to-adult contexts. Sexual replies remain non-graphic, and the assistant must not sexualize minors or people whose age is unclear.
+- Personality inspirations are broad original archetypes, not copied character dialogue or catchphrases.
+- EmojiDB can be used as a reference for discovering Unicode emoji and symbol ideas; the runtime does not depend on scraping or calling that website.
