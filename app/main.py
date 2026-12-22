@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select,func
 from app.config import settings
 from app.db import Base,engine,get_db
-from app.models import Message,Setting
+from app.models import Message,Setting,MediaAsset\nfrom app.media import download_media,inspect_image,transcribe_audio,inspect_video
 from app.entertainment import reply as fun_reply
 from app.ai import answer
 from app.instagram import send_text
@@ -87,6 +87,11 @@ async def manual_reply(user_id:str,p:dict,req:Request,db:Session=Depends(get_db)
  if not sent:raise HTTPException(502,'Meta did not accept the message. Check token, permissions and messaging window.')
  db.add(Message(user_id=user_id,direction='out',text=text,handed_off=False));db.commit()
  return {'ok':True}
+@app.get('/api/conversations/{user_id}/media')
+def conversation_media(user_id:str,req:Request,db:Session=Depends(get_db)):
+ admin(req)
+ rows=db.scalars(select(MediaAsset).where(MediaAsset.user_id==user_id).order_by(MediaAsset.id.desc()).limit(50)).all()
+ return [{'id':m.id,'type':m.media_type,'url':m.media_url,'mime':m.mime_type,'analysis':m.analysis,'time':m.created_at.isoformat()} for m in reversed(rows)]
 @app.get('/api/messages')
 def messages(req:Request,db:Session=Depends(get_db)):
  admin(req);items=db.scalars(select(Message).order_by(Message.id.desc()).limit(100)).all()
@@ -113,11 +118,31 @@ async def webhook(req:Request,db:Session=Depends(get_db)):
  body=await req.json()
  for entry in body.get('entry',[]):
   for event in entry.get('messaging',[]):
-   sender=(event.get('sender') or {}).get('id');msg=event.get('message') or {};t=(msg.get('text') or '').strip()
-   if not sender or not t or msg.get('is_echo'):continue
-   db.add(Message(user_id=sender,direction='in',text=t));db.commit()
+   sender=(event.get('sender') or {}).get('id');msg=event.get('message') or {}
+   if not sender or msg.get('is_echo'):continue
+   t=(msg.get('text') or '').strip()
+   descriptions=[]
+   for attachment in (msg.get('attachments') or []):
+    payload=attachment.get('payload') or {};url=payload.get('url') or payload.get('attachment_url')
+    kind=(attachment.get('type') or 'file').lower()
+    if not url: descriptions.append(kind+" attachment received; media URL unavailable from Meta.");continue
+    try:
+     data,mime=await download_media(url)
+     if kind in ('image','story_mention'): analysis=await inspect_image(data,mime)
+     elif kind in ('audio','voice'): analysis=await transcribe_audio(data,"instagram-voice.ogg")
+     elif kind in ('video','reel'): analysis=await inspect_video(data)
+     else: analysis="Attachment received ("+mime+"). Preview may be available."
+     asset=MediaAsset(user_id=sender,media_type=kind,media_url=url,mime_type=mime,analysis=analysis)
+     db.add(asset);db.commit()
+     descriptions.append(kind.upper()+" analysis: "+analysis)
+    except Exception as exc:
+     descriptions.append(kind+" attachment received; automatic analysis unavailable: "+str(exc)[:180])
+   if not t and not descriptions:continue
+   incoming=t or "User sent media."
+   if descriptions:incoming+="\\n"+"\\n".join(descriptions)
+   db.add(Message(user_id=sender,direction='in',text=incoming));db.commit()
    if setting(db,'bot_enabled','true')=='true' and setting(db,'human_takeover','false')!='true':
-    out=await make_reply(db,sender,t)
+    out=await make_reply(db,sender,incoming)
     sent=await send_text(sender,out)
     if sent:db.add(Message(user_id=sender,direction='out',text=out))
     else:db.add(Message(user_id=sender,direction='out',text=out,handed_off=True))
