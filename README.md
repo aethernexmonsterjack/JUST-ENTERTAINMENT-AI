@@ -20,3 +20,12 @@ Requires an eligible Instagram professional account and Meta developer app, conf
 
 ## Important limits
 This is an expanded starter, not a fully production-certified platform. Scheduled publishing, media generation, Meta Insights analytics, multi-admin roles, billing and guaranteed 24/7 hosting are not implemented. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
+
+
+## Instagram media understanding
+- Incoming image and story-mention attachments are passed to the configured vision-capable AI model for descriptions.
+- Incoming voice/audio attachments are transcribed through the configured OpenAI-compatible transcription endpoint (`whisper-1`).
+- Incoming video/Reel attachments are previewed in the admin media studio; FFmpeg extracts a representative frame for image understanding and audio for transcription.
+- Admin inbox supports image, video and audio playback where Meta provides an accessible media URL.
+- Media processing requires valid Meta webhook subscriptions/permissions and an AI provider supporting the configured vision and transcription endpoints. Story/reel events vary by Meta API access; this implementation processes media attachments delivered through messaging webhooks and does not scrape public stories or reels.
+- Media URLs are stored as provided by Meta and may expire. Keep the admin panel private; do not share preview links.
