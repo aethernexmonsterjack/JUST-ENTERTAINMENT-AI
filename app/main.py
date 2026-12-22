@@ -274,6 +274,25 @@ def get_or_create_contact(db: Session, user_id: str):
     return contact
 
 
+def choose_message_reaction(text: str) -> str | None:
+    """Choose reactions only for obvious, low-risk social cues."""
+    value = (text or "").casefold().strip()
+    if not value or len(value) > 500 or value.startswith(("/", "http://", "https://")):
+        return None
+    if "?" in value or any(term in value for term in ("help", "problem", "sorry", "sad", "miss you", "angry", "stop", "urgent", "emergency", "death", "passed away")):
+        return None
+    if any(term in value for term in ("😂", "🤣", "lmao", "lol", "haha", "hahaha", "rofl")):
+        return "😂"
+    if any(term in value for term in ("thank you", "thanks", "thx", "shukriya", "meherbani")):
+        return "❤️"
+    if any(term in value for term in ("love you", "i love", "ily", "you are cute", "beautiful", "handsome")):
+        return "🥰"
+    if any(term in value for term in ("congratulations", "congrats", "happy birthday", "we did it", "so proud")):
+        return "🎉"
+    if any(term in value for term in ("wow", "omg", "no way", "seriously")):
+        return "😮"
+    return None
+
 def serialize_message(item: Message):
     return {
         "id": item.id,
@@ -1012,6 +1031,17 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
             db.add(ProcessedWebhookEvent(event_id=event_id))
             db.commit()
+
+            auto_reaction = choose_message_reaction(text)
+            if auto_reaction and message.get("mid"):
+                try:
+                    if await send_reaction(sender, str(message["mid"]), auto_reaction):
+                        saved_message = db.scalar(select(Message).where(Message.external_id == str(message["mid"]), Message.user_id == sender))
+                        if saved_message:
+                            saved_message.reaction = auto_reaction
+                            db.commit()
+                except Exception as exc:
+                    logger.info("Optional auto-reaction skipped: %s", exc.__class__.__name__)
 
             auto_enabled = (
                 setting(db, "bot_enabled", "true") == "true"
