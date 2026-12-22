@@ -193,3 +193,17 @@ def test_typing_payload_only_accepts_supported_actions():
         assert False, "unknown typing actions must be rejected"
     except ValidationError:
         pass
+
+
+def test_message_flags_payload_accepts_independent_updates():
+    from app.main import MessageFlagsPayload
+    from pydantic import ValidationError
+
+    assert MessageFlagsPayload(pinned=True).pinned is True
+    assert MessageFlagsPayload(saved=False).saved is False
+    assert MessageFlagsPayload(pinned=True, saved=False).saved is False
+    try:
+        MessageFlagsPayload(unknown=True)
+        assert False, "unknown message flags must be rejected"
+    except ValidationError:
+        pass
