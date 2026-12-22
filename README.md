@@ -49,3 +49,6 @@ GitHub Actions checks Python syntax and runs the automated test suite on pushes 
 
 
 CI uses a SHA-256-aware Git initialization step because this repository was created with Git's SHA-256 object format.
+
+
+CI source tree verification step checks that application files are included in the checked out commit.
