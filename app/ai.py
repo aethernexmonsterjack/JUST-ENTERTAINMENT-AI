@@ -238,6 +238,47 @@ def _reuses_recent_line(candidate: str, history=None) -> bool:
     return False
 
 
+async def _select_model(client, text: str, history=None) -> str:
+    """Choose an available provider model based on request complexity."""
+    configured = (settings.ai_model or "auto").strip()
+    if configured.casefold() not in {"auto", "automatic"}:
+        return configured
+
+    # Simple everyday messages favour a fast/mini model; complex requests favour
+    # the strongest available reasoning/general model exposed by the provider.
+    words = re.findall(r"\\w+", text or "")
+    complex_markers = (
+        "explain", "analyze", "analyse", "compare", "debug", "code", "write", "story",
+        "plan", "research", "why", "how", "step by step", "تفصیل", "samjhao", "kyun",
+    )
+    complex_request = len(words) > 45 or len(text or "") > 320 or any(
+        marker in (text or "").casefold() for marker in complex_markers
+    )
+    fallback = (getattr(settings, "ai_fallback_model", "") or "grok-3-mini").strip()
+    try:
+        response = await client.get(
+            settings.ai_base_url.rstrip("/") + "/models",
+            headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        ids = [str(item.get("id", "")) for item in payload.get("data", []) if item.get("id")]
+        if not ids:
+            return fallback
+        lowered = [(model, model.casefold()) for model in ids]
+        if complex_request:
+            preferred = [m for m, name in lowered if "mini" not in name and "fast" not in name]
+            preferred.sort(key=lambda name: ("grok-4" not in name.casefold(), "grok" not in name.casefold(), name))
+        else:
+            preferred = [m for m, name in lowered if "mini" in name or "fast" in name]
+            preferred.sort(key=lambda name: ("grok" not in name.casefold(), name))
+        if preferred:
+            return preferred[0]
+        return ids[0]
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        return fallback
+
+
 async def answer(text: str, history=None, style: str = "long_flirty"):
     if not settings.ai_api_key:
         return None
@@ -265,12 +306,14 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(35, connect=10)) as client:
+            selected_model = await _select_model(client, text, history)
+
             async def generate(request_messages):
                 response = await client.post(
                     settings.ai_base_url.rstrip("/") + "/chat/completions",
                     headers={"Authorization": f"Bearer {settings.ai_api_key}"},
                     json={
-                        "model": settings.ai_model,
+                        "model": selected_model,
                         "messages": request_messages,
                         "temperature": 0.9,
                         "max_tokens": 800,
