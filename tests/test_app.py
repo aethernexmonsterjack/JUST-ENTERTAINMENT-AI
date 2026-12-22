@@ -427,7 +427,7 @@ def test_archive_import_merges_contacts_and_pauses_scheduled_posts():
 
     payload = {
         "schema_version": 1,
-        "contacts": [{"user_id": "restore-contact", "display_name": "Restored", "memory_summary": "likes music"}],
+        "contacts": [{"user_id": "restore-contact", "display_name": "Restored", "memory_summary": "likes music", "priority": "urgent", "snoozed_until": "2030-01-01T12:00:00+00:00"}],
         "messages": [{"user_id": "restore-contact", "direction": "in", "text": "hello"}],
         "scheduled_posts": [{"media_type": "IMAGE", "media_url": "https://example.com/image.jpg",
                              "caption": "restore test", "scheduled_for": "2030-01-01T12:00:00"}],
@@ -442,6 +442,8 @@ def test_archive_import_merges_contacts_and_pauses_scheduled_posts():
         contact = db.get(Contact, "restore-contact")
         assert contact.display_name == "Restored"
         assert contact.memory_summary == "likes music"
+        assert contact.priority == "urgent"
+        assert contact.snoozed_until is not None
         post = db.query(ScheduledPost).filter_by(caption="restore test").one()
         assert post.status == "paused_import"
 
