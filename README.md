@@ -77,3 +77,10 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Adult-coded flirt emojis are permitted only in appropriate consensual adult-to-adult contexts. Sexual replies remain non-graphic, and the assistant must not sexualize minors or people whose age is unclear.
 - Personality inspirations are broad original archetypes, not copied character dialogue or catchphrases.
 - EmojiDB can be used as a reference for discovering Unicode emoji and symbol ideas; the runtime does not depend on scraping or calling that website.
+
+
+## Context-aware Instagram message reactions
+- Admin inbox supports reacting to an individual incoming DM and removing the bot's reaction. Reactions are tied to the exact Meta message ID.
+- Optional automatic reactions are deliberately selective: clear laughter, thanks, affectionate compliments, congratulations and surprise cues only. Questions, help requests, conflict, distress and ambiguous messages are skipped.
+- Incoming reaction/unreaction webhooks update stored reaction state when Meta sends the event. Successful sends are recorded locally because Meta does not echo the professional account's own reactions.
+- Uses the Instagram Send API react/unreact sender actions. An eligible professional account, valid token and approved messaging permissions are required.
