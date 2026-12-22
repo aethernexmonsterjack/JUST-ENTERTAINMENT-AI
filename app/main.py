@@ -1168,7 +1168,7 @@ def update_contact(user_id: str, payload: ContactPayload, req: Request, db: Sess
     for key, value in changes.items():
         setattr(contact, key, value)
     db.commit()
-    audit(db, "contact_updated", user_id + " " + json.dumps(changes))
+    audit(db, "contact_updated", user_id + " " + json.dumps(changes, default=str))
     return {"ok": True, "user_id": user_id, **changes}
 
 
