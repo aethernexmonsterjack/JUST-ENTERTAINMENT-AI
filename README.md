@@ -42,3 +42,7 @@ This is an expanded starter, not a fully production-certified platform. Schedule
 The existing SQLite database is retained; new feature tables are created automatically on startup. Back up `data/just_entertainment.db` before deploying. Configure a strong `SECRET_KEY`, an admin password of at least 12 characters, Meta app secret, webhook verify token, Instagram access token/account ID and (optionally) an AI API key through the host's secret manager. `/health` is a liveness check and `/ready` reports production configuration readiness.
 
 This project does not automate Meta App Review or grant permissions. Exact permissions and webhook fields depend on the Instagram account type, Meta app mode, product setup and review status. Meta messaging windows and applicable platform policies still apply. The media studio can only analyze attachments actually delivered by supported webhook events. Public account scraping, scheduled publishing, Reels publishing, post insights and guaranteed always-on hosting are not included.
+
+
+## Continuous integration
+GitHub Actions checks Python syntax and runs the automated test suite on pushes to `main` and pull requests targeting `main`.
