@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.media import safe_media_url
+from app.meta_api import is_public_https_url
 from app.entertainment import reply
 
 client = TestClient(app)
@@ -38,3 +39,13 @@ def test_parameterized_entertainment_commands():
     assert "compatibility" in reply("/ship Alex | Sam")
     assert "%" in reply("/rate my vibe")
     assert "/faq" in reply("/help") or "/joke" in reply("/help")
+
+
+
+def test_public_media_url_validation():
+    assert is_public_https_url("https://cdn.example.com/post.jpg")
+    assert is_public_https_url("https://media.example.org/reel.mp4")
+    assert not is_public_https_url("http://cdn.example.com/post.jpg")
+    assert not is_public_https_url("https://localhost/post.jpg")
+    assert not is_public_https_url("https://127.0.0.1/private.jpg")
+    assert not is_public_https_url("https://user:pass@example.com/private.jpg")
