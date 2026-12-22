@@ -167,6 +167,12 @@ class AttachmentPayload(BaseModel):
     media_url: str = Field(min_length=12, max_length=2000)
 
 
+class BulkContactActionPayload(BaseModel):
+    user_ids: list[str] = Field(min_length=1, max_length=100)
+    action: Literal["bot_on", "bot_off", "reactions_on", "reactions_off", "delay_on", "delay_off", "block", "unblock", "opt_out", "allow_messages", "add_tag", "remove_tag"]
+    tag: str | None = Field(default=None, min_length=1, max_length=40)
+
+
 class ContactPayload(BaseModel):
     display_name: str | None = Field(default=None, max_length=160)
     note: str | None = Field(default=None, max_length=3000)
@@ -1060,6 +1066,43 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
         }
         for item in items
     ]
+
+
+@app.post("/api/contacts/bulk")
+def bulk_contact_action(payload: BulkContactActionPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    user_ids = list(dict.fromkeys(item.strip() for item in payload.user_ids if item.strip()))
+    if not user_ids or len(user_ids) > 100:
+        raise HTTPException(status_code=422, detail="Provide between 1 and 100 unique contact IDs.")
+    if payload.action in {"add_tag", "remove_tag"} and not payload.tag:
+        raise HTTPException(status_code=422, detail="A tag is required for this action.")
+    contacts = db.scalars(select(Contact).where(Contact.user_id.in_(user_ids))).all()
+    found = {item.user_id for item in contacts}
+    missing = sorted(set(user_ids) - found)
+    if missing:
+        raise HTTPException(status_code=404, detail={"message": "Some contacts were not found.", "missing": missing[:20]})
+    for item in contacts:
+        action = payload.action
+        if action == "bot_on": item.bot_enabled = True
+        elif action == "bot_off": item.bot_enabled = False
+        elif action == "reactions_on": item.auto_reactions_enabled = True
+        elif action == "reactions_off": item.auto_reactions_enabled = False
+        elif action == "delay_on": item.delay_enabled = True
+        elif action == "delay_off": item.delay_enabled = False
+        elif action == "block": item.blocked = True
+        elif action == "unblock": item.blocked = False
+        elif action == "opt_out": item.opted_out = True
+        elif action == "allow_messages": item.opted_out = False
+        elif action == "add_tag":
+            tags = [tag.strip() for tag in item.tags.split(",") if tag.strip()]
+            if payload.tag not in tags and len(tags) < 20: tags.append(payload.tag)
+            item.tags = ", ".join(tags)[:500]
+        elif action == "remove_tag":
+            item.tags = ", ".join(tag.strip() for tag in item.tags.split(",") if tag.strip() and tag.strip() != payload.tag)[:500]
+    db.commit()
+    audit(db, "bulk_contact_action", json.dumps({"action": payload.action, "tag": payload.tag, "count": len(contacts), "user_ids": user_ids[:100]}))
+    return {"ok": True, "action": payload.action, "updated": len(contacts), "user_ids": user_ids}
 
 
 @app.put("/api/contacts/{user_id}")
