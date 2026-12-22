@@ -26,6 +26,8 @@ class Message(Base):
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     handed_off: Mapped[bool] = mapped_column(Boolean, default=False)
+    external_id: Mapped[str] = mapped_column(String(255), default="", index=True)
+    reaction: Mapped[str] = mapped_column(String(32), default="")
 
 
 class MediaAsset(Base):
