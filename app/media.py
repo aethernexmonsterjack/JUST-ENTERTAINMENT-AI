@@ -141,3 +141,21 @@ async def inspect_video(data: bytes) -> str:
             pass
 
         return f"Video visual summary: {visual}\nVideo audio transcript: {transcript}"
+
+
+VOICE_MIME_EXTENSIONS = {
+    "audio/aac": ".aac",
+    "audio/mp4": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/ogg": ".ogg",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/webm": ".webm",
+    "audio/x-m4a": ".m4a",
+}
+
+
+def voice_extension_for_mime(value: str) -> str | None:
+    """Return a safe extension for a supported audio upload MIME type."""
+    mime = (value or "").split(";", 1)[0].strip().lower()
+    return VOICE_MIME_EXTENSIONS.get(mime)
