@@ -402,3 +402,45 @@ def test_archive_search_rejects_too_short_query_after_login():
         authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
         response = authenticated.get("/api/search?q=x")
         assert response.status_code == 422
+
+
+
+def test_archive_import_requires_admin_login():
+    assert client.post("/api/import", content='{"schema_version":1}').status_code == 401
+
+
+def test_archive_import_rejects_unknown_schema_after_login():
+    from app.config import settings
+    from app.main import signer
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/import", json={"schema_version": 999})
+        assert response.status_code == 422
+
+
+def test_archive_import_merges_contacts_and_pauses_scheduled_posts():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact, ScheduledPost
+
+    payload = {
+        "schema_version": 1,
+        "contacts": [{"user_id": "restore-contact", "display_name": "Restored", "memory_summary": "likes music"}],
+        "messages": [{"user_id": "restore-contact", "direction": "in", "text": "hello"}],
+        "scheduled_posts": [{"media_type": "IMAGE", "media_url": "https://example.com/image.jpg",
+                             "caption": "restore test", "scheduled_for": "2030-01-01T12:00:00"}],
+    }
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/import", json=payload)
+        assert response.status_code == 200
+        assert response.json()["imported"]["contacts"] == 1
+        assert response.json()["scheduled_posts_paused"] == 1
+    with SessionLocal() as db:
+        contact = db.get(Contact, "restore-contact")
+        assert contact.display_name == "Restored"
+        assert contact.memory_summary == "likes music"
+        post = db.query(ScheduledPost).filter_by(caption="restore test").one()
+        assert post.status == "paused_import"
