@@ -90,7 +90,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','attachment-url','attachment-send','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
   await loadThreads();
@@ -175,6 +175,7 @@ async function loadContact(){
   $('contact-delay-min').value=contact.delay_min_seconds??3;
   $('contact-delay-max').value=contact.delay_max_seconds??12;
   $('contact-memory').value=contact.memory_summary||'';
+  $('contact-chat-style').value=contact.chat_style||'global';
 }
 async function loadMedia(){
   if(!activeUser)return;
@@ -452,7 +453,8 @@ $('save-contact').onclick=async()=>{
     delay_enabled:$('contact-delay-enabled').checked,
     delay_min_seconds:Number($('contact-delay-min').value||0),
     delay_max_seconds:Number($('contact-delay-max').value||0),
-    memory_summary:$('contact-memory').value
+    memory_summary:$('contact-memory').value,
+    chat_style:$('contact-chat-style').value
   };
   try{await api('/api/contacts/'+encodeURIComponent(activeUser),{method:'PUT',body:JSON.stringify(payload)});await loadThreads();alert('Contact settings saved')}
   catch(error){showError(error)}
