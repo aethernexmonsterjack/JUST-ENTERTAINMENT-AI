@@ -518,3 +518,53 @@ def test_bulk_contact_action_validates_tag_and_batch_size():
         assert missing_tag.status_code == 422
         assert too_many.status_code == 422
 
+
+def test_bulk_message_flags_pin_and_save_multiple_messages():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Message
+
+    with SessionLocal() as db:
+        first = Message(user_id="bulk-msg-a", direction="in", text="one")
+        second = Message(user_id="bulk-msg-b", direction="out", text="two")
+        db.add_all([first, second])
+        db.commit()
+        ids = [first.id, second.id]
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/messages/bulk/flags", json={
+            "message_ids": ids + [ids[0]], "pinned": True, "saved": True
+        })
+        assert response.status_code == 200
+        assert response.json()["updated"] == 2
+
+    with SessionLocal() as db:
+        for message_id in ids:
+            item = db.get(Message, message_id)
+            assert item.pinned is True and item.saved is True
+
+
+def test_bulk_message_flags_reject_missing_ids_without_partial_update():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Message
+
+    with SessionLocal() as db:
+        item = Message(user_id="bulk-msg-safe", direction="in", text="keep")
+        db.add(item)
+        db.commit()
+        message_id = item.id
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/messages/bulk/flags", json={
+            "message_ids": [message_id, 99999999], "pinned": True
+        })
+        assert response.status_code == 404
+
+    with SessionLocal() as db:
+        assert db.get(Message, message_id).pinned is False
+
