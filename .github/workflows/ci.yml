@@ -18,5 +18,14 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip
       - run: pip install -r requirements.txt
+      - name: Verify checked out source tree
+        run: |
+          echo '--- repository files ---'
+          pwd
+          find . -maxdepth 3 -type f | sort | head -200
+          echo '--- Git tracked files ---'
+          git ls-tree -r --name-only HEAD | head -200
+          test -f app/__init__.py
+          test -f app/main.py
       - run: python -m compileall -q app tests
       - run: pytest -q
