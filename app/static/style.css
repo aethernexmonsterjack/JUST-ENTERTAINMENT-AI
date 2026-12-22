@@ -103,3 +103,10 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .quota-check{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #publish-items{min-height:120px;font:12px ui-monospace,monospace}
 #publish-url[hidden],#publish-items[hidden]{display:none}
+
+.creator-controls{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.creator-form{max-width:900px}
+.creator-output{background:#100c18;border:1px solid #ffffff1a;border-radius:11px;padding:15px;margin-top:14px;min-height:90px}
+.creator-output pre{font:13px/1.6 ui-monospace,monospace;color:#f1e5ff;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px}
+.creator-output button{margin-top:10px}
+@media(max-width:760px){.creator-controls{grid-template-columns:1fr}}
