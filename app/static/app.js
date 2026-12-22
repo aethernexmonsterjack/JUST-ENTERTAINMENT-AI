@@ -98,6 +98,20 @@ async function searchArchive(query){
   }catch(error){box.textContent='Archive search failed: '+error.message}
 }
 $('archive-search-form').onsubmit=event=>{event.preventDefault();searchArchive($('archive-query').value)};
+$('backup-import-file').onchange=async event=>{
+  const file=event.target.files?.[0];
+  if(!file)return;
+  if(file.size>10*1024*1024){showError(new Error('Backup must be 10 MB or smaller.'));event.target.value='';return}
+  if(!confirm('Merge this backup into the current database? Existing messages are kept; imported scheduled posts will be paused.')){event.target.value='';return}
+  try{
+    const response=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:await file.text()});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.detail||'Backup import failed');
+    alert('Backup merged successfully. '+JSON.stringify(data.imported)+' Scheduled posts imported as paused.');
+    await load();
+  }catch(error){showError(error)}
+  finally{event.target.value=''}
+};
 $('archive-query').addEventListener('keydown',event=>{if(event.key==='Escape'){$('archive-query').value='';$('archive-results').innerHTML=''}});
 async function loadThreads(){
   const threads=await api('/api/threads');
