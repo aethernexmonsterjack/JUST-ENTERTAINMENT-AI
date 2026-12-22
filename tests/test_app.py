@@ -1193,3 +1193,67 @@ def test_image_edit_calls_provider_and_saves_edited_image(monkeypatch, tmp_path)
         assert preview.content == png_data
         gallery = authenticated.get("/api/ai/images")
         assert any(item["id"] == result["image"]["id"] for item in gallery.json())
+
+
+def test_admin_can_change_own_password_and_other_sessions_are_revoked():
+    import uuid
+    from app.db import SessionLocal
+    from app.main import hash_admin_password, signer
+    from app.models import AdminUser
+
+    username = "pw_" + uuid.uuid4().hex[:12]
+    old_password = "Current-Strong-Pass-2026!"
+    new_password = "New-Strong-Password-2026!"
+    with SessionLocal() as db:
+        user = AdminUser(
+            username=username,
+            password_hash=hash_admin_password(old_password),
+            role="operator",
+            is_active=True,
+            session_version=1,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        user_id = user.id
+
+    old_cookie = signer.dumps({
+        "u": username, "admin_id": user_id, "session_version": 1,
+    })
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", old_cookie)
+        wrong = authenticated.post("/api/me/password", json={
+            "current_password": "incorrect-password",
+            "new_password": new_password,
+        })
+        assert wrong.status_code == 400
+        changed = authenticated.post("/api/me/password", json={
+            "current_password": old_password,
+            "new_password": new_password,
+        })
+        assert changed.status_code == 200, changed.text
+        assert authenticated.get("/api/me").status_code == 200
+
+    with TestClient(app) as stale_session:
+        stale_session.cookies.set("je_session", old_cookie)
+        assert stale_session.get("/api/me").status_code == 401
+
+    with SessionLocal() as db:
+        user = db.get(AdminUser, user_id)
+        assert user is not None
+        assert user.session_version == 2
+        assert user.password_hash != old_password
+
+
+def test_bootstrap_owner_cannot_change_password_from_dashboard():
+    from app.config import settings
+    from app.main import signer
+
+    with TestClient(app) as owner:
+        owner.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = owner.post("/api/me/password", json={
+            "current_password": settings.admin_password,
+            "new_password": "Another-Strong-Password-2026!",
+        })
+        assert response.status_code == 409
+        assert "ADMIN_PASSWORD" in response.json()["detail"]
