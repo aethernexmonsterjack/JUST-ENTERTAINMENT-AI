@@ -90,6 +90,34 @@ async function openThread(user){
   await Promise.all([loadThread(),loadContact()]);
   await loadThreads();
 }
+const REACTION_GROUPS = {
+  "❤️ Love": ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","❣️","💕","💞","💓","💗","💖","💘","💝"],
+  "😀 Faces": ["😀","😃","😄","😁","😆","😅","🤣","😂","🙂","🙃","😉","😊","😇","🥰","😍","🤩","😘","😗","☺️","😚","😙","🥲","😋","😛","😜","🤪","😝","🤑","🤗","🤭","🫢","🫣","🤫","🤔","🫡","🤐","🤨","😐","😑","😶","🫥","😏","😒","🙄","😬","😮","😯","😲","😳","🥺","🥹","😦","😧","😨","😰","😥","😢","😭","😱","😖","😣","😞","😓","😩","😫","🥱","😤","😡","😠","🤬","😈","👿","💀","☠️","🤡","👻","👽","🤖","💩"],
+  "🙌 Gestures": ["👍","👎","👏","🙌","🫶","🤝","🙏","💪","🫰","🤌","✌️","🤞","🫵","👀","💅"],
+  "✨ Vibes": ["🔥","💯","✨","⭐","🌟","💫","⚡","🌈","☀️","🌙","🌹","🌷","🪷","🍀","🎀","🎉","🎊","🥳","🏆","💐","🍿","☕","🍓","🍒","🧸","🦋","🫧","🪩","🚀","💸","💍","🫀","🧿","🕊️","🪦","🚩"]
+};
+function renderReactionPickers(){
+  document.querySelectorAll('[data-reaction-open]').forEach(open=>{
+    open.onclick=()=>{
+      const id=open.dataset.reactionOpen;
+      const panel=document.querySelector('[data-reaction-picker="'+id+'"]');
+      if(!panel)return;
+      panel.hidden=!panel.hidden;
+      if(panel.dataset.ready)return;
+      panel.innerHTML=Object.entries(REACTION_GROUPS).map(([name,emojis])=>'<div class="reaction-group"><small>'+safe(name)+'</small><div class="reaction-grid">'+emojis.map(emoji=>'<button type="button" data-react-message="'+id+'" data-emoji="'+emoji+'" aria-label="React '+emoji+'">'+emoji+'</button>').join('')+'</div></div>').join('');
+      panel.dataset.ready='1';
+      panel.querySelectorAll('[data-react-message]').forEach(button=>button.onclick=()=>sendMessageReaction(button));
+    };
+  });
+}
+async function sendMessageReaction(button){
+  const item=messageCache.find(x=>x.id===Number(button.dataset.reactMessage));if(!item)return;
+  button.disabled=true;
+  try{
+    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/messages/'+item.id+'/reaction',{method:'POST',body:JSON.stringify({emoji:button.dataset.emoji||null})});
+    item.reaction=button.dataset.emoji||'';await loadThread();
+  }catch(error){showError(error);button.disabled=false}
+}
 async function loadThread(){
   if(!activeUser)return;
   try{
@@ -97,15 +125,11 @@ async function loadThread(){
     messageCache=messages;
     const query=($('message-search').value||'').trim().toLocaleLowerCase();
     const visible=messages.filter(item=>!query||String(item.text||'').toLocaleLowerCase().includes(query));
-    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+safe(item.text)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button>'+(item.direction==='in'&&item.external_id?'<button type="button" data-react-message="'+item.id+'" data-emoji="❤️" title="Love">❤️</button><button type="button" data-react-message="'+item.id+'" data-emoji="😂" title="Laugh">😂</button><button type="button" data-react-message="'+item.id+'" data-emoji="😮" title="Wow">😮</button><button type="button" data-react-message="'+item.id+'" data-emoji="🥰" title="Care">🥰</button><button type="button" data-react-message="'+item.id+'" data-emoji="😍" title="Heart eyes">😍</button><button type="button" data-react-message="'+item.id+'" data-emoji="👍" title="Like">👍</button><button type="button" data-react-message="'+item.id+'" data-emoji="🔥" title="Fire">🔥</button><button type="button" data-react-message="'+item.id+'" data-emoji="🎉" title="Celebrate">🎉</button><button type="button" data-react-message="'+item.id+'" data-emoji="😢" title="Sad">😢</button><button type="button" data-react-message="'+item.id+'" data-emoji="😡" title="Angry">😡</button><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
+    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+safe(item.text)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
     document.querySelectorAll('[data-copy-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.copyMessage));if(item)navigator.clipboard?.writeText(item.text).catch(()=>showError(new Error('Clipboard unavailable')))});
     document.querySelectorAll('[data-reply-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.replyMessage));if(item){replyToMessage=item;$('reply-context').hidden=false;$('reply-context').innerHTML='<strong>Replying to '+safe(item.direction==='out'?'your message':'contact')+':</strong> '+safe(item.text.slice(0,180))+' <button type="button" id="clear-reply">×</button>';$('clear-reply').onclick=clearReply;$('reply-text').focus()}});
-    document.querySelectorAll('[data-react-message]').forEach(button=>button.onclick=async()=>{
-      const item=messageCache.find(x=>x.id===Number(button.dataset.reactMessage));if(!item)return;
-      button.disabled=true;
-      try{await api('/api/conversations/'+encodeURIComponent(activeUser)+'/messages/'+item.id+'/reaction',{method:'POST',body:JSON.stringify({emoji:button.dataset.emoji||null})});item.reaction=button.dataset.emoji||'';await loadThread()}
-      catch(error){showError(error);button.disabled=false}
-    });
+    renderReactionPickers();
+    document.querySelectorAll('[data-react-message]').forEach(button=>{if(!button.onclick)button.onclick=()=>sendMessageReaction(button)});
     $('thread').scrollTop=$('thread').scrollHeight;
   }catch(error){$('thread').textContent=error.message}
 }
