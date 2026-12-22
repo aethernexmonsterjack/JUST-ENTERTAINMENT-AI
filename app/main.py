@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
@@ -46,25 +47,25 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title=settings.app_name, version="2.0.0")
-Base.metadata.create_all(bind=engine)
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
-@app.on_event("startup")
-async def start_post_scheduler():
-    app.state.post_scheduler_task = asyncio.create_task(scheduler_loop())
-
-
-@app.on_event("shutdown")
-async def stop_post_scheduler():
-    task = getattr(app.state, "post_scheduler_task", None)
-    if task:
-        task.cancel()
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    scheduler_task = asyncio.create_task(scheduler_loop())
+    application.state.post_scheduler_task = scheduler_task
+    try:
+        yield
+    finally:
+        scheduler_task.cancel()
         try:
-            await task
+            await scheduler_task
         except asyncio.CancelledError:
             pass
+
+
+app = FastAPI(title=settings.app_name, version="2.0.0", lifespan=lifespan)
+Base.metadata.create_all(bind=engine)
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
 LOGIN_WINDOW_SECONDS = 300
