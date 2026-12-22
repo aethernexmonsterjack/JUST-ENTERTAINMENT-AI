@@ -1,3 +1,6 @@
+import re
+from difflib import SequenceMatcher
+
 import httpx
 
 from app.config import settings
@@ -123,6 +126,41 @@ NATURAL_CHAT_RULES = (
 )
 
 
+def _normalized_reply_lines(value: str):
+    """Return readable sentence fragments for repeat checks, ignoring punctuation and emoji."""
+    fragments = re.split(r"(?<=[.!?。！？])\\s+|[\\r\\n]+", value or "")
+    for fragment in fragments:
+        normalized = re.sub(r"[^\\w]+", " ", fragment.casefold(), flags=re.UNICODE).strip()
+        if len(normalized) >= 18:
+            yield normalized
+
+
+def _reuses_recent_line(candidate: str, history=None) -> bool:
+    new_lines = list(_normalized_reply_lines(candidate))
+    previous_lines = []
+    previous_replies = []
+    for item in (history or [])[-20:]:
+        if item.get("role") == "assistant":
+            previous = str(item.get("content", ""))
+            previous_replies.append(re.sub(r"[^\\w]+", " ", previous.casefold(), flags=re.UNICODE).strip())
+            previous_lines.extend(_normalized_reply_lines(previous))
+
+    normalized_candidate = re.sub(
+        r"[^\\w]+", " ", (candidate or "").casefold(), flags=re.UNICODE
+    ).strip()
+    if normalized_candidate and normalized_candidate in previous_replies:
+        return True
+
+    for new_line in new_lines:
+        for old_line in previous_lines:
+            if new_line == old_line:
+                return True
+            if min(len(new_line), len(old_line)) >= 40:
+                if SequenceMatcher(None, new_line, old_line).ratio() >= 0.90:
+                    return True
+    return False
+
+
 async def answer(text: str, history=None, style: str = "long_flirty"):
     if not settings.ai_api_key:
         return None
@@ -150,19 +188,42 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(35, connect=10)) as client:
-            response = await client.post(
-                settings.ai_base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-                json={
-                    "model": settings.ai_model,
-                    "messages": messages,
-                    "temperature": 0.9,
-                    "max_tokens": 800,
-                },
-            )
-            response.raise_for_status()
-            result = response.json()
-            content = result["choices"][0]["message"]["content"]
-            return content.strip() if isinstance(content, str) and content.strip() else None
+            async def generate(request_messages):
+                response = await client.post(
+                    settings.ai_base_url.rstrip("/") + "/chat/completions",
+                    headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+                    json={
+                        "model": settings.ai_model,
+                        "messages": request_messages,
+                        "temperature": 0.9,
+                        "max_tokens": 800,
+                    },
+                )
+                response.raise_for_status()
+                result = response.json()
+                generated = result["choices"][0]["message"]["content"]
+                return generated.strip() if isinstance(generated, str) and generated.strip() else None
+
+            content = await generate(messages)
+            if not content:
+                return None
+
+            if _reuses_recent_line(content, history):
+                rewrite_messages = messages + [
+                    {"role": "assistant", "content": content},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Rewrite your last draft from scratch. It is too similar to a line you used earlier. "
+                            "Use a completely different thought, wording, opening and image. Do not repeat or "
+                            "paraphrase the earlier line. Keep the same language and personality."
+                        ),
+                    },
+                ]
+                rewritten = await generate(rewrite_messages)
+                if rewritten:
+                    content = rewritten
+
+            return content
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
         return None
