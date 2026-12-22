@@ -589,3 +589,40 @@ def test_threads_expose_bulk_filter_contact_state():
         assert item["blocked"] is True
         assert item["bot_enabled"] is False
         assert item["tags"] == "vip, creator"
+
+
+def test_contact_priority_and_snooze_are_persisted_and_exposed_in_threads():
+    from datetime import datetime, timedelta, timezone
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact, Message
+
+    until = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+    with SessionLocal() as db:
+        db.add(Contact(user_id="priority-contact"))
+        db.add(Message(user_id="priority-contact", direction="in", text="urgent request"))
+        db.commit()
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.put("/api/contacts/priority-contact", json={"priority": "urgent", "snoozed_until": until})
+        assert response.status_code == 200
+        threads = authenticated.get("/api/threads")
+        item = next(row for row in threads.json() if row["user"] == "priority-contact")
+        assert item["priority"] == "urgent"
+        assert item["snoozed_until"] is not None
+        response = authenticated.put("/api/contacts/priority-contact", json={"snoozed_until": None})
+        assert response.status_code == 200
+    with SessionLocal() as db:
+        contact = db.get(Contact, "priority-contact")
+        assert contact.priority == "urgent"
+        assert contact.snoozed_until is None
+
+
+def test_contact_priority_rejects_unknown_values():
+    from app.config import settings
+    from app.main import signer
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.put("/api/contacts/priority-contact", json={"priority": "critical"})
+        assert response.status_code == 422
