@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     meta_api_host: str = "graph.facebook.com"
     media_upload_dir: str = "./data/uploads"
     public_base_url: str = ""
+    media_retention_days: int = 30
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
