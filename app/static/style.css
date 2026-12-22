@@ -132,3 +132,7 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .reaction-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px}
 .reaction-grid button{padding:5px 1px!important;min-width:0!important;background:#ffffff0b!important;border:1px solid transparent!important;font-size:19px!important;line-height:1.25}
 .reaction-grid button:hover{background:#ffffff20!important;border-color:#b56aff!important}
+
+.control-status{display:inline-flex;align-items:center;gap:8px;margin:12px 0 4px;padding:9px 12px;border:1px solid var(--line,#333);border-radius:999px;font-size:.82rem;font-weight:700;letter-spacing:.02em}
+.control-status.is-live{color:#15803d;background:rgba(34,197,94,.10);border-color:rgba(34,197,94,.35)}
+.control-status.is-paused{color:#b45309;background:rgba(245,158,11,.10);border-color:rgba(245,158,11,.35)}
