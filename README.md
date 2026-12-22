@@ -19,7 +19,7 @@ Single-branch Instagram entertainment bot starter.
 Requires an eligible Instagram professional account and Meta developer app, configured permissions and webhook subscriptions. Set Meta credentials as deployment secrets. Webhook URL: https://YOUR-HOST/webhooks/instagram. Meta approval may be required.
 
 ## Important limits
-This is an expanded starter, not a fully production-certified platform. Scheduled publishing, media generation, Meta Insights analytics, multi-admin roles, billing and guaranteed 24/7 hosting are not implemented. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
+This is an expanded starter, not a fully production-certified platform. Scheduled image/Reels publishing, Meta account insights, recent post listing, comment reading and comment replies are implemented, subject to account eligibility, API permissions and review. Media generation, multi-admin roles, billing and guaranteed 24/7 hosting are not implemented. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
 
 
 ## Instagram media understanding
@@ -41,7 +41,7 @@ This is an expanded starter, not a fully production-certified platform. Schedule
 ## Production readiness notes
 The existing SQLite database is retained; new feature tables are created automatically on startup. Back up `data/just_entertainment.db` before deploying. Configure a strong `SECRET_KEY`, an admin password of at least 12 characters, Meta app secret, webhook verify token, Instagram access token/account ID and (optionally) an AI API key through the host's secret manager. `/health` is a liveness check and `/ready` reports production configuration readiness.
 
-This project does not automate Meta App Review or grant permissions. Exact permissions and webhook fields depend on the Instagram account type, Meta app mode, product setup and review status. Meta messaging windows and applicable platform policies still apply. The media studio can only analyze attachments actually delivered by supported webhook events. Public account scraping, scheduled publishing, Reels publishing, post insights and guaranteed always-on hosting are not included.
+This project does not automate Meta App Review or grant permissions. Exact permissions and webhook fields depend on the Instagram account type, Meta app mode, product setup and review status. Meta messaging windows and applicable platform policies still apply. The media studio can only analyze attachments actually delivered by supported webhook events. Public account scraping, carousel/story publishing and guaranteed always-on hosting are not included. The publishing worker only runs while this service is online; a sleeping free host may miss schedules.
 
 
 ## Continuous integration
@@ -52,3 +52,11 @@ CI uses SHA-256-compatible checkout and runs compile checks plus `python -m pyte
 
 
 CI source tree verification step checks that application files are included in the checked out commit.
+
+
+## Creator tools
+- Schedule image posts and Reels from a publicly reachable HTTPS media URL. The scheduler creates a Meta media container, waits for processing, then calls the publish endpoint.
+- View account insights and recent media; inspect comments and reply to them from the admin panel.
+- Use the matching Meta professional-account integration, token type and approved permissions. The default Graph API host is graph.facebook.com and Graph API version is configurable (default v27.0).
+- Content publishing needs the content-publishing permission; comment management and Insights need their corresponding permissions and access level. This repository cannot request or grant Meta permissions.
+- Meta must be able to fetch media URLs without login or private-network access. Keep the source URL available until publishing completes.
