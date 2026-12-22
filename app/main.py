@@ -112,7 +112,7 @@ class CarouselItemPayload(BaseModel):
 class ScheduledPostPayload(BaseModel):
     media_type: Literal["IMAGE", "REELS", "CAROUSEL", "STORY_IMAGE", "STORY_VIDEO"]
     media_url: str = Field(default="", max_length=2000)
-    media_items: list[CarouselItemPayload] = Field(default_factory=list, max_length=20)
+    media_items: list[CarouselItemPayload] = Field(default_factory=list, max_length=10)
     caption: str = Field(default="", max_length=2200)
     scheduled_for: datetime
 
@@ -649,8 +649,8 @@ def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Sessi
     admin(req)
     protect_browser(req)
     if payload.media_type == "CAROUSEL":
-        if not 2 <= len(payload.media_items) <= 20:
-            raise HTTPException(status_code=422, detail="Carousel needs between 2 and 20 image/video items.")
+        if not 2 <= len(payload.media_items) <= 10:
+            raise HTTPException(status_code=422, detail="Carousel needs between 2 and 10 image/video items.")
         if any(not is_public_https_url(item.media_url) for item in payload.media_items):
             raise HTTPException(status_code=422, detail="Every carousel item must use a public HTTPS URL.")
         stored_media_url = json.dumps([item.model_dump() for item in payload.media_items])
