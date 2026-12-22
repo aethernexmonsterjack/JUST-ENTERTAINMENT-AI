@@ -1,22 +1,30 @@
 from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
 class Settings(BaseSettings):
- app_name:str="JUST ENTERTAINMENT AI"
- environment:str="development"
- secret_key:str="change-me"
- admin_username:str="admin"
- admin_password:str="change-this-password"
- database_url:str="sqlite:///./data/just_entertainment.db"
- ai_api_key:str=""
- ai_base_url:str="https://api.openai.com/v1"
- ai_model:str="gpt-4o-mini"
- meta_verify_token:str="change-this-token"
- meta_app_secret:str=""
- meta_access_token:str=""
- instagram_account_id:str=""
- meta_graph_version:str="v23.0"
- model_config=SettingsConfigDict(env_file=".env",extra="ignore")
-settings=Settings()
+    app_name: str = "JUST ENTERTAINMENT AI"
+    environment: str = "development"
+    secret_key: str = "change-me"
+    admin_username: str = "admin"
+    admin_password: str = "change-this-password"
+    database_url: str = "sqlite:///./data/just_entertainment.db"
+    ai_api_key: str = ""
+    ai_base_url: str = "https://api.openai.com/v1"
+    ai_model: str = "gpt-4o-mini"
+    meta_verify_token: str = "change-this-token"
+    meta_app_secret: str = ""
+    meta_access_token: str = ""
+    instagram_account_id: str = ""
+    meta_graph_version: str = "v27.0"
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
+settings = Settings()
+
 if settings.database_url.startswith("sqlite:///"):
- p=settings.database_url.replace("sqlite:///","",1)
- if p and p!=":memory:": Path(p).parent.mkdir(parents=True,exist_ok=True)
+    path = settings.database_url.replace("sqlite:///", "", 1)
+    if path and path != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
