@@ -646,8 +646,11 @@ async def import_archive(req: Request, db: Session = Depends(get_db)):
             for key in ("delay_min_seconds", "delay_max_seconds"):
                 if key in row and isinstance(row[key], int) and 0 <= row[key] <= 120:
                     setattr(item, key, row[key])
-            if item.delay_max_seconds < item.delay_min_seconds:
-                item.delay_min_seconds, item.delay_max_seconds = 3, 12
+            minimum_delay = item.delay_min_seconds if item.delay_min_seconds is not None else 3
+            maximum_delay = item.delay_max_seconds if item.delay_max_seconds is not None else 12
+            if maximum_delay < minimum_delay:
+                minimum_delay, maximum_delay = 3, 12
+            item.delay_min_seconds, item.delay_max_seconds = minimum_delay, maximum_delay
             if row.get("chat_style") in {"global", "long_flirty", "dark_flirty", "dark_rage", "mature_chat", "dark_mode", "villain_mode", "gojo_vibe", "sukuna_vibe", "denji_vibe", "sebastian_vibe", "dazai_vibe", "nanami_vibe", "kaneki_vibe", "roast", "sigma_aura", "mixed", "friendly"}:
                 item.chat_style = row["chat_style"]
             db.add(item)
