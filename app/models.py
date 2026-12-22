@@ -53,6 +53,7 @@ class Contact(Base):
     tags: Mapped[str] = mapped_column(String(500), default="")
     blocked: Mapped[bool] = mapped_column(Boolean, default=False)
     opted_out: Mapped[bool] = mapped_column(Boolean, default=False)
+    bot_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     delay_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     delay_min_seconds: Mapped[int] = mapped_column(Integer, default=3)
     delay_max_seconds: Mapped[int] = mapped_column(Integer, default=12)
