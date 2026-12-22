@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from typing import Literal
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.ai import answer
@@ -524,6 +524,91 @@ def set_chat_style(payload: ChatStylePayload, req: Request, db: Session = Depend
     save_setting(db, "chat_style", payload.style)
     audit(db, "chat_personality_updated", payload.style)
     return {"ok": True, "style": payload.style}
+
+
+@app.get("/api/search")
+def search_archive(req: Request, q: str, db: Session = Depends(get_db), limit: int = 50):
+    admin(req)
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search query must contain at least 2 characters.")
+    if len(query) > 200:
+        raise HTTPException(status_code=422, detail="Search query is too long.")
+    limit = min(max(limit, 1), 100)
+    pattern = "%" + query.replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = db.execute(
+        select(Message, Contact)
+        .outerjoin(Contact, Contact.user_id == Message.user_id)
+        .where(or_(
+            Message.text.ilike(pattern),
+            Message.user_id.ilike(pattern),
+            Contact.display_name.ilike(pattern),
+            Contact.tags.ilike(pattern),
+        ))
+        .order_by(Message.id.desc())
+        .limit(limit)
+    ).all()
+    return [{
+        **serialize_message(message),
+        "display_name": contact.display_name if contact else "",
+    } for message, contact in rows]
+
+
+@app.get("/api/export")
+def export_archive(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    def stamp(value):
+        return value.isoformat() if value else ""
+    contacts = db.scalars(select(Contact).order_by(Contact.user_id)).all()
+    messages = db.scalars(select(Message).order_by(Message.id)).all()
+    media = db.scalars(select(MediaAsset).order_by(MediaAsset.id)).all()
+    quick = db.scalars(select(QuickReply).order_by(QuickReply.id)).all()
+    faqs = db.scalars(select(FAQEntry).order_by(FAQEntry.id)).all()
+    scheduled = db.scalars(select(ScheduledPost).order_by(ScheduledPost.id)).all()
+    audit_events = db.scalars(select(AuditEvent).order_by(AuditEvent.id)).all()
+    payload = {
+        "schema_version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "privacy_note": "Contains private conversations and contact notes. Store securely. Credentials and session secrets are intentionally excluded.",
+        "contacts": [{
+            "user_id": x.user_id, "display_name": x.display_name, "note": x.note,
+            "tags": x.tags, "blocked": x.blocked, "opted_out": x.opted_out,
+            "bot_enabled": x.bot_enabled, "auto_reactions_enabled": x.auto_reactions_enabled,
+            "delay_enabled": x.delay_enabled, "delay_min_seconds": x.delay_min_seconds,
+            "delay_max_seconds": x.delay_max_seconds, "memory_summary": x.memory_summary,
+            "chat_style": x.chat_style, "last_read_message_id": x.last_read_message_id,
+            "updated_at": stamp(x.updated_at),
+        } for x in contacts],
+        "messages": [{
+            "id": x.id, "user_id": x.user_id, "direction": x.direction, "text": x.text,
+            "created_at": stamp(x.created_at), "handed_off": x.handed_off,
+            "external_id": x.external_id, "reaction": x.reaction,
+            "pinned": x.pinned, "saved": x.saved,
+        } for x in messages],
+        "media_assets": [{
+            "id": x.id, "user_id": x.user_id, "media_type": x.media_type,
+            "media_url": x.media_url, "mime_type": x.mime_type,
+            "analysis": x.analysis, "created_at": stamp(x.created_at),
+        } for x in media],
+        "quick_replies": [{"id": x.id, "title": x.title, "body": x.body} for x in quick],
+        "faqs": [{"id": x.id, "keywords": x.keywords, "response": x.response, "enabled": x.enabled} for x in faqs],
+        "scheduled_posts": [{
+            "id": x.id, "media_type": x.media_type, "media_url": x.media_url,
+            "caption": x.caption, "scheduled_for": stamp(x.scheduled_for),
+            "status": x.status, "published_media_id": x.published_media_id,
+            "permalink": x.permalink, "error": x.error,
+        } for x in scheduled],
+        "audit_events": [{
+            "id": x.id, "action": x.action, "details": x.details,
+            "created_at": stamp(x.created_at),
+        } for x in audit_events],
+    }
+    audit(db, "archive_exported", f"messages={len(messages)} contacts={len(contacts)}")
+    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    return PlainTextResponse(
+        body, media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="just-entertainment-backup.json"'},
+    )
 
 
 @app.get("/api/threads")
