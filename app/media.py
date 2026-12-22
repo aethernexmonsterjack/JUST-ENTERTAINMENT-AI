@@ -9,7 +9,7 @@ import httpx
 from app.config import settings
 
 
-ALLOWED_MEDIA_DOMAINS = ("facebook.com", "fbcdn.net", "fbsbx.com")
+ALLOWED_MEDIA_DOMAINS = ("facebook.com", "fbcdn.net", "fbsbx.com", "cdninstagram.com")
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
 
 
