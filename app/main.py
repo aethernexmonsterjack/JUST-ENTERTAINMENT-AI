@@ -614,12 +614,9 @@ async def forward_conversation_message(user_id: str, message_id: int, payload: F
         raise HTTPException(status_code=409, detail="The destination contact is blocked or opted out.")
     if not settings.meta_access_token or not settings.instagram_account_id:
         raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
-    forwarded = "↪ Forwarded message:
-" + source.text
+    forwarded = "↪ Forwarded message:\n" + source.text
     if payload.note.strip():
-        forwarded = payload.note.strip()[:500] + "
-
-" + forwarded
+        forwarded = payload.note.strip()[:500] + "\n\n" + forwarded
     if not await send_text(recipient_id, forwarded[:1500]):
         raise HTTPException(status_code=502, detail="Meta did not accept the forwarded text. Check permissions and messaging window.")
     db.add(Message(user_id=recipient_id, direction="out", text=forwarded[:1500]))
