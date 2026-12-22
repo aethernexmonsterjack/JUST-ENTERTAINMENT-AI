@@ -240,6 +240,7 @@ $('publish-form').onsubmit=async event=>{
   finally{button.disabled=false}
 };
 $('load-insights').onclick=loadInsights;
+$('check-quota').onclick=loadPublishingQuota;
 
 $('bot').onchange=event=>control('bot_enabled',event.target.checked);
 $('human').onchange=event=>control('human_takeover',event.target.checked);
