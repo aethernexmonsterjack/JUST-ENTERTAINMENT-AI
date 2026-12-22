@@ -152,3 +152,5 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 
 ## Bulk contact operations
 Authenticated admins can apply one operation to up to 100 selected contact IDs with `POST /api/contacts/bulk`. Supported actions: `bot_on`, `bot_off`, `reactions_on`, `reactions_off`, `delay_on`, `delay_off`, `block`, `unblock`, `opt_out`, `allow_messages`, `add_tag`, and `remove_tag`. Requests are validated as a complete batch: if any contact ID is missing, no contacts are changed. Duplicate IDs are collapsed, tag lists are capped, and each operation is recorded in the audit log. This endpoint changes local contact settings; it does not send Instagram messages.
+
+Admins can also batch-pin or batch-save up to 100 messages with `POST /api/messages/bulk/flags`, supplying `message_ids` and one or both boolean fields (`pinned`, `saved`). Duplicate IDs are collapsed; the complete batch is validated before changes are committed; missing IDs cause a no-change response. This is a local inbox operation and does not call Instagram.
