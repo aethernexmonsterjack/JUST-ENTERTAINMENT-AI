@@ -313,5 +313,5 @@ def test_contact_auto_reactions_setting_defaults_on_and_can_be_disabled():
     from app.models import Contact
     from app.main import ContactPayload
 
-    assert Contact(user_id="reaction-default").auto_reactions_enabled is True
+    assert Contact.__table__.columns["auto_reactions_enabled"].default.arg is True
     assert ContactPayload(auto_reactions_enabled=False).auto_reactions_enabled is False
