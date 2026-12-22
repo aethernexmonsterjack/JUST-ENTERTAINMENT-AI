@@ -1,1 +1,109 @@
-<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>JUST ENTERTAINMENT — Chat Control</title><link rel='stylesheet' href='/static/style.css'></head><body><main><header><div class='logo'>JE</div><div><small>JUST ENTERTAINMENT / AI CONTROL ROOM</small><h1>Chat Command Center ✦</h1></div><form method='post' action='/logout'><button>Logout</button></form></header><section class='stats'><article><small>TOTAL MESSAGES</small><strong id='total'>—</strong></article><article><small>INCOMING</small><strong id='incoming'>—</strong></article><article><small>AI ENGINE</small><strong id='ai'>—</strong></article><article><small>INSTAGRAM</small><strong id='ig'>—</strong></article></section><section class='grid'><article><h2>Bot controls</h2><label><input type='checkbox' id='bot'> Auto-replies enabled</label><label><input type='checkbox' id='human'> Human takeover / pause bot</label><p class='muted'>Human takeover pauses automatic replies. Admin can still reply from inbox.</p></article><article><h2>AI chat playground</h2><div id='chat' class='chat'><div class='bubble bot'>Salam! Main aapka AI entertainment assistant hoon. Test message bhejein.</div></div><form id='test' class='composer'><input id='prompt' placeholder='Message your AI assistant...' autocomplete='off'><button>Send</button></form></article></section><section class='inbox-section'><div class='inbox-head'><div><h2>Instagram DM Inbox</h2><p class='muted'>Select a conversation to view history and send a manual reply.</p></div><button id='refresh'>Refresh</button></div><div class='inbox'><aside><div class='inbox-label'>CONVERSATIONS</div><div id='threads' class='threads'><p class='muted'>Loading conversations…</p></div></aside><div class='thread-view'><div id='thread-title' class='thread-title'>Choose a conversation</div><div id='thread' class='thread'><p class='muted'>Incoming Instagram messages appear here after webhook setup.</p></div><form id='reply' class='composer'><input id='reply-text' placeholder='Write a reply...' autocomplete='off' disabled><button id='reply-send' disabled>Reply</button></form></div></div></section><section><h2>Media Studio · Images, Voice, Reels & Stories</h2><p class='muted'>Selected conversation media previews and AI understanding.</p><div id='media-grid' class='media-grid'><p class='muted'>Choose a conversation to view received media.</p></div></section><section><h2>Recent message activity</h2><div class='table'><table><thead><tr><th>User</th><th>Direction</th><th>Message</th><th>Time</th></tr></thead><tbody id='rows'></tbody></table></div></section><p class='muted footnote'>Chat delivery requires approved Meta messaging access, a configured webhook, valid credentials and compliance with Instagram messaging rules.</p></main><script src='/static/app.js'></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JUST ENTERTAINMENT — AI Control Room</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+<header>
+  <div class="logo">JE</div>
+  <div class="brand"><small>JUST ENTERTAINMENT / AI CONTROL ROOM</small><h1>Chat Command Center ✦</h1></div>
+  <form method="post" action="/logout"><button class="secondary">Logout</button></form>
+</header>
+
+<section class="stats">
+  <article><small>TOTAL MESSAGES</small><strong id="total">—</strong></article>
+  <article><small>INCOMING</small><strong id="incoming">—</strong></article>
+  <article><small>CONTACTS</small><strong id="contacts">—</strong></article>
+  <article><small>MEDIA ASSETS</small><strong id="media-count">—</strong></article>
+  <article><small>AI ENGINE</small><strong id="ai">—</strong></article>
+  <article><small>INSTAGRAM</small><strong id="ig">—</strong></article>
+</section>
+
+<section class="setup">
+  <div class="section-heading"><div><h2>Connection & setup checklist</h2><p class="muted">Status only — add credentials in your hosting environment, never here.</p></div><button id="copy-webhook" class="secondary">Copy webhook URL</button></div>
+  <div id="setup-items" class="checklist"><p class="muted">Checking configuration…</p></div>
+  <p id="webhook-url" class="mono muted"></p>
+</section>
+
+<section class="grid">
+  <article>
+    <h2>Bot controls</h2>
+    <label class="toggle"><input type="checkbox" id="bot"> Auto-replies enabled</label>
+    <label class="toggle"><input type="checkbox" id="human"> Human takeover / pause bot</label>
+    <p class="muted">Human takeover pauses automatic replies. Admin can still reply from inbox. Blocked and opted-out contacts never receive automatic replies.</p>
+  </article>
+  <article>
+    <h2>AI chat playground</h2>
+    <div id="chat" class="chat"><div class="bubble bot">Salam! Main aapka AI entertainment assistant hoon. Test message bhejein.</div></div>
+    <form id="test" class="composer"><input id="prompt" placeholder="Message your AI assistant…" autocomplete="off" maxlength="1500"><button>Send</button></form>
+  </article>
+</section>
+
+<section class="inbox-section">
+  <div class="inbox-head"><div><h2>Instagram DM Inbox</h2><p class="muted">Select a conversation to view history, media and contact controls.</p></div><button id="refresh" class="secondary">Refresh</button></div>
+  <div class="inbox">
+    <aside><div class="inbox-label">CONVERSATIONS</div><div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
+    <div class="thread-view">
+      <div id="thread-title" class="thread-title">Choose a conversation</div>
+      <div id="thread" class="thread"><p class="muted">Incoming Instagram messages appear here after webhook setup.</p></div>
+      <div class="contact-tools">
+        <div class="contact-heading">CONTACT CONTROLS <span id="contact-id" class="muted"></span></div>
+        <div class="contact-fields">
+          <input id="contact-name" placeholder="Display name" maxlength="160" disabled>
+          <input id="contact-tags" placeholder="Tags (comma separated)" maxlength="500" disabled>
+          <textarea id="contact-note" rows="2" placeholder="Private admin note…" maxlength="3000" disabled></textarea>
+        </div>
+        <div class="contact-flags">
+          <label><input id="contact-blocked" type="checkbox" disabled> Block bot</label>
+          <label><input id="contact-optout" type="checkbox" disabled> Opted out</label>
+          <button id="save-contact" class="secondary" disabled>Save contact</button>
+        </div>
+      </div>
+      <div class="quick-strip"><span class="muted">QUICK REPLIES</span><div id="quick-reply-chips" class="quick-reply-chips"></div></div>
+      <form id="reply" class="composer"><input id="reply-text" placeholder="Write a reply…" autocomplete="off" maxlength="1500" disabled><button id="reply-send" disabled>Reply</button></form>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Media Studio · Images, Voice, Reels & Stories</h2>
+  <p class="muted">Selected conversation media previews, transcripts and AI understanding.</p>
+  <div id="media-grid" class="media-grid"><p class="muted">Choose a conversation to view received media.</p></div>
+</section>
+
+<section class="automation-section">
+  <div class="section-heading"><div><h2>Automation Studio</h2><p class="muted">Saved replies are admin shortcuts. FAQ keywords trigger exact automatic answers before AI.</p></div></div>
+  <div class="grid automation-grid">
+    <article>
+      <h3>FAQ auto-replies</h3>
+      <form id="faq-form" class="stack-form">
+        <input id="faq-keywords" placeholder="Keywords, e.g. price, rates, cost" maxlength="500" required>
+        <textarea id="faq-response" placeholder="Automatic answer…" rows="3" maxlength="2000" required></textarea>
+        <button>Add FAQ automation</button>
+      </form>
+      <div id="faq-list" class="management-list"></div>
+    </article>
+    <article>
+      <h3>Saved quick replies</h3>
+      <form id="quick-form" class="stack-form">
+        <input id="quick-title" placeholder="Shortcut title" maxlength="100" required>
+        <textarea id="quick-body" placeholder="Reply text…" rows="3" maxlength="1000" required></textarea>
+        <button>Save quick reply</button>
+      </form>
+      <div id="quick-list" class="management-list"></div>
+    </article>
+  </div>
+</section>
+
+<section>
+  <div class="section-heading"><div><h2>Recent message activity</h2><p class="muted">Latest incoming and outgoing messages.</p></div></div>
+  <div class="table"><table><thead><tr><th>User</th><th>Direction</th><th>Message</th><th>Time</th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+<section><h2>Admin audit log</h2><div id="activity-list" class="management-list"><p class="muted">No activity loaded.</p></div></section>
+<p class="muted footnote">Live Instagram delivery requires Meta app permissions, an eligible professional account, webhook subscriptions, valid credentials and compliance with Meta messaging windows. This dashboard cannot grant those permissions.</p>
+</main>
+<script src="/static/app.js"></script>
+</body></html>
