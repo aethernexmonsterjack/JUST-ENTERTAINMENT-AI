@@ -134,3 +134,10 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Set `MEDIA_RETENTION_DAYS=0` to disable automatic cleanup, or choose another positive number of days. Keep the upload directory on persistent storage; deleted files cannot be restored by the app.
 - Admins can also trigger the same cleanup using the authenticated `POST /api/media/cleanup` endpoint. The response reports deleted file count and bytes.
 - Incoming voice transcription now sends the actual detected audio MIME type and matching filename extension to the transcription provider instead of labeling every upload as generic binary data. Provider support and Meta's media URL availability still apply.
+
+
+## Full conversation archive search and backup
+- The inbox includes an archive search endpoint that searches message text, Instagram user IDs, contact display names and tags across stored conversations, not only the currently loaded page.
+- Search is admin-session protected, limited to 2–200 characters and at most 100 results. SQL wildcard characters in user input are escaped.
+- Use the inbox's Export full backup link to download a JSON snapshot of contacts, private notes, memory summaries, message history, media metadata, quick replies, FAQs, scheduled posts and audit events.
+- The export intentionally excludes API credentials and session secrets. It contains private conversation data; encrypt it at rest and store it securely. This is an export-only backup; automatic restore/import is not implemented.
