@@ -161,3 +161,10 @@ The Inbox sidebar includes a multi-select contact manager. Filter visible conver
 
 
 The conversation view also supports selecting up to 100 messages and applying Pin, Unpin, Save or Unsave in one confirmed batch. These actions update only local inbox organization flags; they do not edit or delete Instagram messages.
+
+
+## Smart inbox priority and snooze
+- Each contact can be marked Low, Normal, High or Urgent priority.
+- Snooze a conversation for 24 hours or unsnooze it manually; the deadline is stored in the local database.
+- Inbox filters include High priority, Urgent and currently Snoozed conversations. Priority and snooze state appear on conversation rows.
+- Snooze is an inbox organization feature only; it does not send a message, block a user, or change Meta delivery permissions. Existing contacts are migrated with Normal priority and no snooze deadline.
