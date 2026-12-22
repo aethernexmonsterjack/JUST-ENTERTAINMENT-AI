@@ -64,3 +64,7 @@ CI source tree verification step checks that application files are included in t
 
 
 The publishing implementation currently uses simple public-URL media fetching, so media must be reachable without authentication and remain available until Meta finishes processing. Carousel parent requests use the child-container IDs in Meta's documented comma-separated format. Story publishing is not supported for Creator accounts under the current guide.
+
+
+## AI Creator Assistant
+The admin-only Creator Assistant uses the configured AI provider to draft three caption alternatives, grouped hashtag suggestions, short-form Reel scripts, Story frames and a 7-day content calendar. Generated text is a draft for an admin to review/edit; it is not automatically posted. This feature requires `AI_API_KEY` and a chat-completions compatible model.
