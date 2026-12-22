@@ -721,3 +721,71 @@ def test_contact_follow_up_reminder_persists_and_is_exposed():
         assert response.status_code == 200
     with SessionLocal() as db:
         assert db.get(Contact, "follow-up-contact").follow_up_at is None
+
+
+def test_follow_up_queue_requires_admin_login():
+    assert client.get("/api/follow-ups").status_code == 401
+    assert client.post("/api/contacts/no-one/follow-up/complete").status_code == 401
+    assert client.post("/api/contacts/no-one/follow-up/snooze").status_code == 401
+
+
+def test_follow_up_queue_complete_and_snooze_workflows():
+    from datetime import datetime, timedelta, timezone
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact
+
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.add_all([
+            Contact(user_id="reminder-due", display_name="Due Contact",
+                    follow_up_at=now - timedelta(hours=2)),
+            Contact(user_id="reminder-overdue", display_name="Overdue Contact",
+                    follow_up_at=now - timedelta(days=2)),
+            Contact(user_id="reminder-upcoming", display_name="Upcoming Contact",
+                    follow_up_at=now + timedelta(hours=4)),
+        ])
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+
+        due = authenticated.get("/api/follow-ups?scope=due").json()
+        overdue = authenticated.get("/api/follow-ups?scope=overdue").json()
+        upcoming = authenticated.get("/api/follow-ups?scope=upcoming").json()
+        assert {item["user_id"] for item in due} == {"reminder-due"}
+        assert {item["user_id"] for item in overdue} == {"reminder-overdue"}
+        assert {item["user_id"] for item in upcoming} == {"reminder-upcoming"}
+
+        completed = authenticated.post("/api/contacts/reminder-due/follow-up/complete")
+        assert completed.status_code == 200
+        assert completed.json()["cleared"] is True
+        assert authenticated.get("/api/follow-ups?scope=due").json() == []
+
+        snoozed = authenticated.post("/api/contacts/reminder-overdue/follow-up/snooze")
+        assert snoozed.status_code == 200
+        reminder_at = datetime.fromisoformat(snoozed.json()["follow_up_at"])
+        if reminder_at.tzinfo is None:
+            reminder_at = reminder_at.replace(tzinfo=timezone.utc)
+        assert reminder_at >= datetime.now(timezone.utc) + timedelta(hours=23, minutes=59)
+
+    with SessionLocal() as db:
+        assert db.get(Contact, "reminder-due").follow_up_at is None
+        assert db.get(Contact, "reminder-overdue").follow_up_at is not None
+
+
+def test_follow_up_snooze_rejects_contact_without_active_reminder():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact
+
+    with SessionLocal() as db:
+        db.add(Contact(user_id="no-active-reminder"))
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/contacts/no-active-reminder/follow-up/snooze")
+        assert response.status_code == 409

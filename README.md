@@ -181,5 +181,7 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 ## Follow-up reminders
 - Admins can set or clear a date/time reminder on each contact.
 - Inbox rows display reminder deadlines and provide due-now and overdue filters.
+- The Follow-up Center groups reminders into due (within the last 24 hours), overdue (more than 24 hours late), upcoming and all-active views.
+- Open a conversation directly from the queue, mark a reminder complete, or snooze it for 24 hours. Every change is recorded in the admin audit log.
 - Reminder timestamps are stored in the database and included in archive backup/restore.
-- Reminders are internal admin workflow metadata; they do not automatically send Instagram messages or notifications.
+- Reminders are internal admin workflow metadata; they do not automatically send Instagram messages, email or push notifications.

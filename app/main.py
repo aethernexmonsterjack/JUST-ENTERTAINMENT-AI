@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 import mimetypes
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -1193,6 +1193,91 @@ def update_contact(user_id: str, payload: ContactPayload, req: Request, db: Sess
     db.commit()
     audit(db, "contact_updated", user_id + " " + json.dumps(changes, default=str))
     return {"ok": True, "user_id": user_id, **changes}
+
+
+
+@app.get("/api/follow-ups")
+def follow_up_queue(
+    req: Request,
+    db: Session = Depends(get_db),
+    scope: Literal["due", "overdue", "upcoming", "all"] = "due",
+    limit: int = 50,
+):
+    """Return the admin's reminder queue without sending Instagram messages."""
+    admin(req)
+    limit = min(max(limit, 1), 100)
+    now = datetime.now(timezone.utc)
+    overdue_cutoff = now - timedelta(hours=24)
+
+    def as_utc(value):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    contacts = db.scalars(
+        select(Contact).where(Contact.follow_up_at.is_not(None))
+    ).all()
+    selected = []
+    for contact in contacts:
+        due_at = as_utc(contact.follow_up_at)
+        is_overdue = due_at < overdue_cutoff
+        if scope == "due" and not (overdue_cutoff <= due_at <= now):
+            continue
+        if scope == "overdue" and not is_overdue:
+            continue
+        if scope == "upcoming" and due_at <= now:
+            continue
+        selected.append((contact, due_at, is_overdue))
+
+    selected.sort(key=lambda row: row[1])
+    return [
+        {
+            "user_id": contact.user_id,
+            "display_name": contact.display_name or "",
+            "priority": contact.priority or "normal",
+            "follow_up_at": due_at.isoformat(),
+            "overdue": is_overdue,
+            "unread_count": int(
+                db.scalar(
+                    select(func.count(Message.id)).where(
+                        Message.user_id == contact.user_id,
+                        Message.direction == "in",
+                        Message.id > (contact.last_read_message_id or 0),
+                    )
+                ) or 0
+            ),
+        }
+        for contact, due_at, is_overdue in selected[:limit]
+    ]
+
+
+@app.post("/api/contacts/{user_id}/follow-up/complete")
+def complete_follow_up(user_id: str, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    contact = db.get(Contact, user_id)
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found.")
+    had_reminder = contact.follow_up_at is not None
+    contact.follow_up_at = None
+    db.commit()
+    audit(db, "follow_up_completed", user_id)
+    return {"ok": True, "cleared": had_reminder}
+
+
+@app.post("/api/contacts/{user_id}/follow-up/snooze")
+def snooze_follow_up(user_id: str, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    contact = db.get(Contact, user_id)
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found.")
+    if contact.follow_up_at is None:
+        raise HTTPException(status_code=409, detail="This contact has no active follow-up reminder.")
+    contact.follow_up_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    db.commit()
+    audit(db, "follow_up_snoozed_24h", user_id)
+    return {"ok": True, "follow_up_at": contact.follow_up_at.isoformat()}
 
 
 @app.get("/api/quick-replies")

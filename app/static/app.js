@@ -52,7 +52,7 @@ async function load(){
     renderControlStatus(data);
     const messages=await api('/api/messages');
     $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
-    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle()]);
+    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle(),loadFollowUps()]);
   }catch(error){console.error(error)}
 }
 async function loadSetup(){
@@ -312,7 +312,41 @@ async function loadActivity(){
 }
 
 
-async function loadPublishing(){
+
+async function loadFollowUps(){
+  const box=$('follow-up-list');
+  if(!box)return;
+  const scope=$('follow-up-filter')?.value||'due';
+  box.innerHTML='<p class="muted">Loading reminders…</p>';
+  try{
+    const items=await api('/api/follow-ups?scope='+encodeURIComponent(scope)+'&limit=100');
+    if(!items.length){
+      box.innerHTML='<p class="muted">No reminders in this view. Set a reminder from a conversation’s Contact Controls.</p>';
+      return;
+    }
+    box.innerHTML=items.map(item=>{
+      const status=item.overdue?'OVERDUE':'DUE';
+      const unread=item.unread_count?' · '+item.unread_count+' unread':'';
+      return '<article class="follow-up-item"><div class="follow-up-summary"><strong>'+safe(item.display_name||item.user_id)+'</strong><span class="follow-up-status '+(item.overdue?'overdue':'')+'">'+status+'</span><small>'+safe(time(item.follow_up_at))+safe(unread)+'</small><small>'+safe(item.user_id)+'</small></div><div class="follow-up-item-actions"><button type="button" class="secondary" data-follow-up-open="'+safe(item.user_id)+'">Open chat</button><button type="button" data-follow-up-done="'+safe(item.user_id)+'">Done</button><button type="button" class="secondary" data-follow-up-snooze="'+safe(item.user_id)+'">Snooze 24h</button></div></article>';
+    }).join('');
+    box.querySelectorAll('[data-follow-up-open]').forEach(button=>button.onclick=()=>openThread(button.dataset.followUpOpen));
+    box.querySelectorAll('[data-follow-up-done]').forEach(button=>button.onclick=()=>updateFollowUp(button.dataset.followUpDone,'complete'));
+    box.querySelectorAll('[data-follow-up-snooze]').forEach(button=>button.onclick=()=>updateFollowUp(button.dataset.followUpSnooze,'snooze'));
+  }catch(error){
+    box.innerHTML='<p class="error-text">'+safe(error.message)+'</p>';
+  }
+}
+async function updateFollowUp(userId,action){
+  const url='/api/contacts/'+encodeURIComponent(userId)+'/follow-up/'+(action==='complete'?'complete':'snooze');
+  try{
+    const result=await api(url,{method:'POST'});
+    if(action==='complete'&&result.cleared)alert('Follow-up marked complete.');
+    if(action==='snooze')alert('Reminder snoozed for 24 hours.');
+    await Promise.all([loadFollowUps(),loadThreads()]);
+    if(activeUser===userId)await loadContact();
+  }catch(error){showError(error)}
+}
+\nasync function loadPublishing(){
   const items=await api('/api/publishing/posts');
   $('publishing-list').innerHTML=items.length?items.map(item=>{
     const actions=item.status==='scheduled'
@@ -526,6 +560,8 @@ $('bulk-contact-apply').onclick=async()=>{
   }catch(error){showError(error)}
   finally{button.disabled=false}
 };
+$('follow-up-filter').onchange=()=>loadFollowUps().catch(showError);
+$('follow-up-refresh').onclick=()=>loadFollowUps().catch(showError);
 $('message-search').oninput=()=>{if(activeUser)loadThread()};
 $('message-filter').onchange=()=>{if(activeUser)loadThread()};
 $('thread-refresh').onclick=()=>loadThread();
@@ -782,3 +818,4 @@ $('reply-text').addEventListener('input',()=>{showLocalTyping();scheduleRemoteTy
 
 load();
 setInterval(()=>{loadThreads().catch(console.error);if(activeUser)loadThread().catch(console.error)},5000);
+setInterval(()=>loadFollowUps().catch(console.error),30000);

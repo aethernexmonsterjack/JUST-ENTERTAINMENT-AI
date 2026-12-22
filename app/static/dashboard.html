@@ -101,6 +101,23 @@
   </div>
 </section>
 
+
+<section class="follow-up-center">
+  <div class="section-heading">
+    <div><h2>Follow-up Center</h2><p class="muted">Internal reminders for conversations that need another look. Completing or snoozing a reminder never sends a DM.</p></div>
+    <div class="follow-up-actions">
+      <select id="follow-up-filter" aria-label="Follow-up reminder filter">
+        <option value="due">Due in the last 24 hours</option>
+        <option value="overdue">Overdue by more than 24 hours</option>
+        <option value="upcoming">Upcoming</option>
+        <option value="all">All active reminders</option>
+      </select>
+      <button id="follow-up-refresh" class="secondary" type="button">Refresh reminders</button>
+    </div>
+  </div>
+  <div id="follow-up-list" class="follow-up-list"><p class="muted">Loading reminders…</p></div>
+</section>
+
 <section>
   <h2>Media Studio · Images, Voice, Reels & Stories</h2>
   <p class="muted">Selected conversation media previews, transcripts and AI understanding.</p>

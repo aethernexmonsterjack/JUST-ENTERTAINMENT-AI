@@ -206,3 +206,18 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 @media(max-width:420px){.saved-view-tools{grid-template-columns:1fr 1fr}.saved-view-tools select{grid-column:1/-1}}
 
 .contact-style-label input[type=datetime-local]{width:100%;min-width:0}.thread-item small{overflow-wrap:anywhere}
+
+
+/* Follow-up reminder center */
+.follow-up-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.follow-up-actions select{width:auto;min-width:220px}
+.follow-up-list{display:grid;gap:8px}
+.follow-up-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px;background:#120e1a;border:1px solid #ffffff18;border-radius:10px}
+.follow-up-summary{display:grid;grid-template-columns:auto auto;align-items:center;gap:4px 9px;min-width:0}
+.follow-up-summary>strong{overflow-wrap:anywhere}
+.follow-up-summary small{grid-column:1/-1;overflow-wrap:anywhere}
+.follow-up-status{font-size:10px;font-weight:800;letter-spacing:.06em;color:#e7c27b}
+.follow-up-status.overdue{color:#ff9aa8}
+.follow-up-item-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.follow-up-item-actions button{font-size:11px;padding:7px 9px}
+@media(max-width:760px){.follow-up-item{align-items:stretch;flex-direction:column}.follow-up-actions{width:100%}.follow-up-actions select,.follow-up-actions button{width:100%}.follow-up-item-actions button{flex:1}}
