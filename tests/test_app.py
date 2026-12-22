@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, choose_message_reaction
 from app.media import safe_media_url
 from app.meta_api import MetaAPIError, graph_base, is_public_https_url, parse_carousel_items
 from app.entertainment import reply
@@ -122,3 +122,26 @@ def test_creator_assistant_payload_validation():
         assert False, "unknown creator task must be rejected"
     except ValidationError:
         pass
+
+
+
+def test_contextual_reactions_are_selective():
+    assert choose_message_reaction("hahaha that was hilarious 😂") == "😂"
+    assert choose_message_reaction("Thank you so much") == "❤️"
+    assert choose_message_reaction("Congratulations on your new job!") == "🎉"
+    assert choose_message_reaction("Wow omg") == "😮"
+
+
+def test_contextual_reactions_skip_questions_and_sensitive_messages():
+    assert choose_message_reaction("Can you help me?") is None
+    assert choose_message_reaction("I'm sad and I miss you") is None
+    assert choose_message_reaction("Please stop") is None
+    assert choose_message_reaction("Here is the link https://example.com") is None
+
+
+def test_reaction_endpoint_requires_admin_login():
+    response = client.post(
+        "/api/conversations/123/messages/1/reaction",
+        json={"emoji": "❤️"},
+    )
+    assert response.status_code == 401
