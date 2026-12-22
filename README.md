@@ -92,6 +92,11 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Reply timing is a natural pacing feature, not a guarantee of human presence. Respect Instagram messaging windows and recipient preferences.
 
 
+## Inbox forwarding and unread tracking
+- Conversation list entries show the count of incoming messages newer than that contact's saved read position. Opening a conversation marks the current thread read in the local admin inbox.
+- Admins can forward a message's text to another Instagram user ID through the supported send-message API. A note can be added. Forwarding sends a clearly attributed new text message; it does not preserve the original sender identity or transfer media as native attachments.
+- Forward delivery still depends on Meta permissions, an eligible recipient, and the applicable messaging window. A successful dashboard action is only reported after Meta accepts the send request.
+
 ## Inbox message organization
 - Admins can pin or save individual incoming and outgoing messages in the local inbox. These flags persist in the app database and remain visible when the conversation is reopened.
 - Pin/save are local admin organization tools; they do not change or delete the original Instagram DM. Instagram's messaging API does not expose general-purpose edit/delete-for-everyone controls for arbitrary sent DMs, so the dashboard does not pretend those actions succeeded.
