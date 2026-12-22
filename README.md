@@ -109,3 +109,8 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Emoji picker includes grouped faces, love, gestures and aesthetic emoji; choosing one inserts it into the message composer.
 - Built-in text-sticker packs provide quick expressive sticker-style messages. Admins can also send a publicly reachable HTTPS image/GIF URL as an image attachment; actual animation and rendering depend on Instagram/Meta media support and URL compatibility.
 - Built-in packs need no paid third-party sticker service.
+
+
+## Per-contact bot switch
+- Each Instagram contact has an independent Auto-replies ON switch in the admin inbox. Turning it off stops automated replies and automatic reactions for that contact only; manual admin replies remain available.
+- The switch defaults ON for existing and new contacts. Global bot pause, human takeover, block and opt-out controls still take precedence.
