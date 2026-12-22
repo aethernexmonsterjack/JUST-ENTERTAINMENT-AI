@@ -50,7 +50,7 @@
       <div class="bulk-contact-top"><strong>Bulk contact manager</strong><span id="bulk-selected-count">0 selected</span></div>
       <label class="bulk-select-all"><input id="bulk-select-visible" type="checkbox"> Select visible conversations</label>
       <select id="bulk-contact-filter" aria-label="Filter conversations for bulk selection">
-        <option value="all">All conversations</option><option value="unread">Unread</option><option value="blocked">Blocked</option><option value="opted_out">Opted out</option><option value="bot_off">Auto-replies OFF</option><option value="tagged">Tagged contacts</option>
+        <option value="all">All conversations</option><option value="unread">Unread</option><option value="blocked">Blocked</option><option value="opted_out">Opted out</option><option value="bot_off">Auto-replies OFF</option><option value="tagged">Tagged contacts</option><option value="high_priority">High priority</option><option value="urgent">Urgent</option><option value="snoozed">Snoozed</option>
       </select>
       <select id="bulk-contact-action" aria-label="Bulk contact action">
         <option value="bot_on">Turn auto-replies ON</option><option value="bot_off">Turn auto-replies OFF</option><option value="reactions_on">Turn auto-reactions ON</option><option value="reactions_off">Turn auto-reactions OFF</option><option value="delay_on">Enable reply delay</option><option value="delay_off">Disable reply delay</option><option value="block">Block bot</option><option value="unblock">Unblock bot</option><option value="opt_out">Opt out</option><option value="allow_messages">Allow messages</option><option value="add_tag">Add tag</option><option value="remove_tag">Remove tag</option>
@@ -70,6 +70,8 @@
         <div class="contact-heading">CONTACT CONTROLS <span id="contact-id" class="muted"></span></div>
         <div class="contact-fields">
           <input id="contact-name" placeholder="Display name" maxlength="160" disabled>
+          <label class="contact-style-label">Priority<select id="contact-priority" disabled><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+          <div class="snooze-controls"><button id="contact-snooze-day" class="secondary" type="button" disabled>Snooze 24h</button><button id="contact-unsnooze" class="secondary" type="button" disabled>Unsnooze</button><small id="contact-snooze-status" class="muted">Not snoozed</small></div>
           <input id="contact-tags" placeholder="Tags (comma separated)" maxlength="500" disabled>
           <textarea id="contact-note" rows="2" placeholder="Private admin note…" maxlength="3000" disabled></textarea>
           <textarea id="contact-memory" rows="3" placeholder="Long-term chat memory for the AI (facts, preferences, boundaries, ongoing topics)…" maxlength="5000" disabled></textarea>
