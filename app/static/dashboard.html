@@ -33,6 +33,18 @@
   <div id="admin-user-list" class="management-list"><p class="muted">Loading admin accounts…</p></div>
 </section>
 
+<section class="account-security">
+  <div class="section-heading"><div><h2>My account security</h2><p class="muted">Change your own admin password. Other active sessions will be signed out.</p></div></div>
+  <form id="own-password-form" class="admin-user-form">
+    <input id="own-current-password" type="password" autocomplete="current-password" placeholder="Current password" required maxlength="128">
+    <input id="own-new-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="New password · 12+ characters" required>
+    <input id="own-confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="Confirm new password" required>
+    <button type="submit">Change my password</button>
+  </form>
+  <p id="own-password-status" class="muted" role="status" aria-live="polite"></p>
+  <p class="muted">The environment bootstrap owner changes its password in the hosting secret ADMIN_PASSWORD.</p>
+</section>
+
 
 <section class="billing-console" id="billing-console" hidden>
   <div class="section-heading">
