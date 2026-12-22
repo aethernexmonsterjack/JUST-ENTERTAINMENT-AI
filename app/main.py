@@ -75,6 +75,10 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN external_id VARCHAR(255) NOT NULL DEFAULT ''")
     if 'reaction' not in columns:
         connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN reaction VARCHAR(32) NOT NULL DEFAULT ''")
+    if 'pinned' not in columns:
+        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0")
+    if 'saved' not in columns:
+        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN saved BOOLEAN NOT NULL DEFAULT 0")
     contact_columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('contacts')}
     if 'delay_enabled' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_enabled BOOLEAN NOT NULL DEFAULT 0")
@@ -107,6 +111,11 @@ class MessagePayload(BaseModel):
 
 class ReactionPayload(BaseModel):
     emoji: str | None = Field(default=None, max_length=32)
+
+
+class MessageFlagsPayload(BaseModel):
+    pinned: bool | None = None
+    saved: bool | None = None
 
 
 class TypingPayload(BaseModel):
@@ -327,6 +336,8 @@ def serialize_message(item: Message):
         "handed_off": item.handed_off,
         "external_id": item.external_id or "",
         "reaction": item.reaction or "",
+        "pinned": bool(item.pinned),
+        "saved": bool(item.saved),
     }
 
 
@@ -534,6 +545,24 @@ async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: 
     db.commit()
     audit(db, "manual_reply_sent", user_id)
     return {"ok": True}
+
+
+@app.put("/api/conversations/{user_id}/messages/{message_id}/flags")
+def update_message_flags(user_id: str, message_id: int, payload: MessageFlagsPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    message = db.get(Message, message_id)
+    if not message or message.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    if payload.pinned is None and payload.saved is None:
+        raise HTTPException(status_code=422, detail="Provide pinned or saved.")
+    if payload.pinned is not None:
+        message.pinned = payload.pinned
+    if payload.saved is not None:
+        message.saved = payload.saved
+    db.commit()
+    audit(db, "message_flags_updated", f"{user_id}:{message_id}:pinned={message.pinned}:saved={message.saved}")
+    return {"ok": True, "pinned": bool(message.pinned), "saved": bool(message.saved)}
 
 
 @app.post("/api/conversations/{user_id}/typing")
