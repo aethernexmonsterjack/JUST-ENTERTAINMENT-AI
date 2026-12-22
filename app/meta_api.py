@@ -63,12 +63,17 @@ async def graph_request(method: str, path: str, *, params=None, data=None):
                 params=params,
                 data=data if data is not None else None,
             )
-            payload = response.json() if response.content else {}
+            try:
+                payload = response.json() if response.content else {}
+            except ValueError as exc:
+                raise MetaAPIError(f"Meta returned a non-JSON response (HTTP {response.status_code})") from exc
+            if not isinstance(payload, dict):
+                raise MetaAPIError("Meta returned an unexpected response format")
             if not response.is_success:
                 error = payload.get("error") or {}
                 message = error.get("message") or f"Meta returned HTTP {response.status_code}"
                 raise MetaAPIError(str(message)[:500])
-            if isinstance(payload, dict) and payload.get("error"):
+            if payload.get("error"):
                 raise MetaAPIError(str(payload["error"].get("message", "Meta API error"))[:500])
             return payload
     except httpx.HTTPError as exc:
