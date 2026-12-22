@@ -346,7 +346,8 @@ async function updateFollowUp(userId,action){
     if(activeUser===userId)await loadContact();
   }catch(error){showError(error)}
 }
-\nasync function loadPublishing(){
+
+async function loadPublishing(){
   const items=await api('/api/publishing/posts');
   $('publishing-list').innerHTML=items.length?items.map(item=>{
     const actions=item.status==='scheduled'
