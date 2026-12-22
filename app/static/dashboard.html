@@ -120,6 +120,31 @@
   </div>
 </section>
 
+<section class="creator-assistant">
+  <div class="section-heading"><div><h2>AI Creator Assistant</h2><p class="muted">Generate original captions, hashtags, Reel scripts, Story frames and a 7-day content plan.</p></div></div>
+  <form id="creator-form" class="stack-form creator-form">
+    <div class="creator-controls">
+      <select id="creator-task">
+        <option value="caption">Instagram captions</option>
+        <option value="hashtags">Hashtag ideas</option>
+        <option value="reel_script">Reel script</option>
+        <option value="story_ideas">Story ideas</option>
+        <option value="content_calendar">7-day content calendar</option>
+      </select>
+      <select id="creator-tone">
+        <option value="friendly">Friendly tone</option>
+        <option value="funny">Funny tone</option>
+        <option value="professional">Professional tone</option>
+        <option value="emotional">Emotional tone</option>
+        <option value="trendy">Trendy tone</option>
+      </select>
+    </div>
+    <textarea id="creator-brief" rows="3" maxlength="1500" placeholder="Topic, product, audience and language… e.g. Roman Urdu funny memes for Pakistani students" required></textarea>
+    <button id="creator-generate">Generate creator content</button>
+  </form>
+  <div id="creator-output" class="creator-output"><p class="muted">AI-generated content will appear here for review and editing.</p></div>
+</section>
+
 <section class="creator-insights">
   <div class="section-heading"><div><h2>Creator Insights & Comments</h2><p class="muted">Account metrics, recent posts and comment replies from Meta.</p></div><button id="load-insights" class="secondary">Refresh insights</button></div>
   <div id="insights-grid" class="insights-grid"><p class="muted">Press refresh after insights permission is approved.</p></div>
