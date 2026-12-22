@@ -123,7 +123,12 @@ async function loadThreads(){
   const filtered=visible.filter(item=>statusFilter==='all'||(statusFilter==='unread'&&item.unread_count>0)||(statusFilter==='blocked'&&item.blocked)||(statusFilter==='opted_out'&&item.opted_out)||(statusFilter==='bot_off'&&item.bot_enabled===false)||(statusFilter==='tagged'&&!!String(item.tags||'').trim()));
   $('threads').innerHTML=filtered.length?filtered.map(item=>'<div class="thread-entry"><label class="thread-select" title="Select '+safe(item.display_name||item.user)+'"><input type="checkbox" data-select-contact="'+safe(item.user)+'" '+(selectedContacts.has(item.user)?'checked':'')+' aria-label="Select contact"></label><button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.unread_count?' · '+item.unread_count+' unread':'')+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+(item.bot_enabled===false?' · bot off':'')+'</small></button></div>').join(''):'<p class="muted">No conversations match this filter.</p>';
   document.querySelectorAll('[data-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.user));
-  document.querySelectorAll('[data-select-contact]').forEach(input=>input.onchange=()=>{const id=input.dataset.selectContact;if(input.checked)selectedContacts.add(id);else selectedContacts.delete(id);updateBulkContactCount()});
+  document.querySelectorAll('[data-select-contact]').forEach(input=>input.onchange=()=>{
+    const id=input.dataset.selectContact;
+    if(input.checked&&selectedContacts.size>=100){input.checked=false;showError(new Error('Select up to 100 contacts per batch.'));return}
+    if(input.checked)selectedContacts.add(id);else selectedContacts.delete(id);
+    updateBulkContactCount();
+  });
   updateBulkContactCount();
 }
 async function openThread(user){
@@ -448,8 +453,9 @@ function updateBulkContactCount(){
 }
 $('bulk-select-visible').onchange=event=>{
   document.querySelectorAll('[data-select-contact]').forEach(input=>{
-    input.checked=event.target.checked;
-    if(input.checked)selectedContacts.add(input.dataset.selectContact);else selectedContacts.delete(input.dataset.selectContact);
+    const shouldSelect=event.target.checked&&selectedContacts.size<100;
+    input.checked=shouldSelect;
+    if(shouldSelect)selectedContacts.add(input.dataset.selectContact);else selectedContacts.delete(input.dataset.selectContact);
   });
   updateBulkContactCount();
 };
