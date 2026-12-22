@@ -258,3 +258,22 @@ def test_per_contact_bot_toggle_defaults_on_and_is_boolean():
         assert False, "per-contact bot toggle must be a boolean"
     except ValidationError:
         pass
+
+
+def test_voice_upload_mime_allowlist():
+    from app.media import voice_extension_for_mime
+
+    assert voice_extension_for_mime("audio/webm;codecs=opus") == ".webm"
+    assert voice_extension_for_mime("audio/mp4") == ".m4a"
+    assert voice_extension_for_mime("audio/mpeg") == ".mp3"
+    assert voice_extension_for_mime("application/octet-stream") is None
+    assert voice_extension_for_mime("text/html") is None
+
+
+def test_voice_upload_and_public_media_require_valid_access():
+    response = client.post(
+        "/api/conversations/123/voice",
+        files={"upload": ("voice.webm", b"voice", "audio/webm")},
+    )
+    assert response.status_code == 401
+    assert client.get("/media/not-a-valid-token").status_code == 404
