@@ -6,7 +6,12 @@ let replyToMessage=null;
 let messageCache=[];
 let typingIdleTimer=null;
 let typingRemoteTimer=null;
-let typingRemoteActive=false;\nlet voiceRecorder=null;\nlet voiceStream=null;\nlet voiceChunks=[];\nlet voiceBlob=null;\nlet voiceTimer=null;
+let typingRemoteActive=false;
+let voiceRecorder=null;
+let voiceStream=null;
+let voiceChunks=[];
+let voiceBlob=null;
+let voiceTimer=null;
 
 async function api(url,opts={}){
   const response=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});
