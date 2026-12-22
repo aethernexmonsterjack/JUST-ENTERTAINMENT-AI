@@ -245,3 +245,16 @@ def test_contact_can_override_or_inherit_global_chat_style():
         assert False, "unsupported contact personality must be rejected"
     except ValidationError:
         pass
+
+
+def test_per_contact_bot_toggle_defaults_on_and_is_boolean():
+    from app.main import ContactPayload
+    from pydantic import ValidationError
+
+    assert ContactPayload(bot_enabled=True).bot_enabled is True
+    assert ContactPayload(bot_enabled=False).bot_enabled is False
+    try:
+        ContactPayload(bot_enabled="sometimes")
+        assert False, "per-contact bot toggle must be a boolean"
+    except ValidationError:
+        pass
