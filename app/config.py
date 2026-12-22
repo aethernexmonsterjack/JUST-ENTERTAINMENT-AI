@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     meta_graph_version: str = "v27.0"
     meta_api_host: str = "graph.facebook.com"
     media_upload_dir: str = "./data/uploads"
+    public_base_url: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
