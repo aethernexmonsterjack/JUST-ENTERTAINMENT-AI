@@ -22,7 +22,7 @@ from app.ai import answer
 from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
-from app.instagram import send_attachment, send_text
+from app.instagram import send_attachment, send_reaction, send_text
 from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio
 from app.meta_api import (
     MetaAPIError,
@@ -68,6 +68,12 @@ async def lifespan(application: FastAPI):
 
 app = FastAPI(title=settings.app_name, version="2.0.0", lifespan=lifespan)
 Base.metadata.create_all(bind=engine)
+with engine.begin() as connection:
+    columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('messages')}
+    if 'external_id' not in columns:
+        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN external_id VARCHAR(255) NOT NULL DEFAULT ''")
+    if 'reaction' not in columns:
+        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN reaction VARCHAR(32) NOT NULL DEFAULT ''")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
@@ -87,6 +93,10 @@ class ChatStylePayload(BaseModel):
 
 class MessagePayload(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
+
+
+class ReactionPayload(BaseModel):
+    emoji: str | None = Field(default=None, max_length=32)
 
 
 class AttachmentPayload(BaseModel):
@@ -272,6 +282,8 @@ def serialize_message(item: Message):
         "text": item.text,
         "time": item.created_at.isoformat() if item.created_at else "",
         "handed_off": item.handed_off,
+        "external_id": item.external_id or "",
+        "reaction": item.reaction or "",
     }
 
 
