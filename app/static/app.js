@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id);
 let activeUser=null;
 let quickReplies=[];
 let allThreads=[];
+let selectedContacts=new Set();
 let replyToMessage=null;
 let messageCache=[];
 let typingIdleTimer=null;
@@ -118,8 +119,12 @@ async function loadThreads(){
   allThreads=threads;
   const query=($('thread-search')?.value||'').trim().toLocaleLowerCase();
   const visible=threads.filter(item=>[item.user,item.display_name,item.last_message].some(value=>String(value||'').toLocaleLowerCase().includes(query)));
-  $('threads').innerHTML=visible.length?visible.map(item=>'<button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.unread_count?' · '+item.unread_count+' unread':'')+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+'</small></button>').join(''):'<p class="muted">No Instagram conversations yet.</p>';
+  const statusFilter=$('bulk-contact-filter')?.value||'all';
+  const filtered=visible.filter(item=>statusFilter==='all'||(statusFilter==='unread'&&item.unread_count>0)||(statusFilter==='blocked'&&item.blocked)||(statusFilter==='opted_out'&&item.opted_out)||(statusFilter==='bot_off'&&item.bot_enabled===false)||(statusFilter==='tagged'&&!!String(item.tags||'').trim()));
+  $('threads').innerHTML=filtered.length?filtered.map(item=>'<div class="thread-entry"><label class="thread-select" title="Select '+safe(item.display_name||item.user)+'"><input type="checkbox" data-select-contact="'+safe(item.user)+'" '+(selectedContacts.has(item.user)?'checked':'')+' aria-label="Select contact"></label><button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.unread_count?' · '+item.unread_count+' unread':'')+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+(item.bot_enabled===false?' · bot off':'')+'</small></button></div>').join(''):'<p class="muted">No conversations match this filter.</p>';
   document.querySelectorAll('[data-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.user));
+  document.querySelectorAll('[data-select-contact]').forEach(input=>input.onchange=()=>{const id=input.dataset.selectContact;if(input.checked)selectedContacts.add(id);else selectedContacts.delete(id);updateBulkContactCount()});
+  updateBulkContactCount();
 }
 async function openThread(user){
   activeUser=user;
@@ -435,6 +440,39 @@ $('bot').onchange=event=>control('bot_enabled',event.target.checked);
 $('human').onchange=event=>control('human_takeover',event.target.checked);
 $('refresh').onclick=load;
 $('thread-search').oninput=()=>loadThreads().catch(showError);
+function updateBulkContactCount(){
+  $('bulk-selected-count').textContent=selectedContacts.size+' selected';
+  const visible=[...document.querySelectorAll('[data-select-contact]')];
+  $('bulk-select-visible').checked=visible.length>0&&visible.every(input=>input.checked);
+  $('bulk-select-visible').indeterminate=visible.some(input=>input.checked)&&!$('bulk-select-visible').checked;
+}
+$('bulk-select-visible').onchange=event=>{
+  document.querySelectorAll('[data-select-contact]').forEach(input=>{
+    input.checked=event.target.checked;
+    if(input.checked)selectedContacts.add(input.dataset.selectContact);else selectedContacts.delete(input.dataset.selectContact);
+  });
+  updateBulkContactCount();
+};
+$('bulk-contact-filter').onchange=()=>loadThreads().catch(showError);
+$('bulk-contact-clear').onclick=()=>{selectedContacts.clear();loadThreads().catch(showError)};
+$('bulk-contact-apply').onclick=async()=>{
+  const ids=[...selectedContacts];
+  if(!ids.length){showError(new Error('Select at least one conversation first.'));return}
+  const action=$('bulk-contact-action').value;
+  const tag=$('bulk-contact-tag').value.trim();
+  if((action==='add_tag'||action==='remove_tag')&&!tag){showError(new Error('Enter a tag for this action.'));return}
+  const label=$('bulk-contact-action').selectedOptions[0]?.textContent||action;
+  if(!confirm(label+' for '+ids.length+' selected contact(s)?'))return;
+  const button=$('bulk-contact-apply');button.disabled=true;
+  try{
+    const result=await api('/api/contacts/bulk',{method:'POST',body:JSON.stringify({user_ids:ids,action,...((action==='add_tag'||action==='remove_tag')?{tag}:{})})});
+    selectedContacts.clear();
+    alert(result.updated+' contact(s) updated.');
+    await loadThreads();
+    if(activeUser)await loadContact();
+  }catch(error){showError(error)}
+  finally{button.disabled=false}
+};
 $('message-search').oninput=()=>{if(activeUser)loadThread()};
 $('message-filter').onchange=()=>{if(activeUser)loadThread()};
 $('thread-refresh').onclick=()=>loadThread();
