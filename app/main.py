@@ -79,6 +79,10 @@ def config_issues():
             issues.append("Set ADMIN_PASSWORD to a unique password of at least 12 characters.")
         if not settings.meta_app_secret:
             issues.append("Set META_APP_SECRET before accepting Instagram webhooks.")
+        if not settings.meta_access_token:
+            issues.append("Set META_ACCESS_TOKEN before enabling Instagram messaging.")
+        if not settings.instagram_account_id:
+            issues.append("Set INSTAGRAM_ACCOUNT_ID for the professional Instagram account.")
         if not settings.meta_verify_token or settings.meta_verify_token == "change-this-token":
             issues.append("Set a private META_VERIFY_TOKEN.")
     return issues
