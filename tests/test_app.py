@@ -145,3 +145,10 @@ def test_reaction_endpoint_requires_admin_login():
         json={"emoji": "❤️"},
     )
     assert response.status_code == 401
+
+
+def test_expanded_reaction_catalog_accepts_varied_emoji():
+    from app.main import ReactionPayload
+    assert ReactionPayload(emoji="🫶").emoji == "🫶"
+    assert ReactionPayload(emoji="🪩").emoji == "🪩"
+    assert ReactionPayload(emoji="💀").emoji == "💀"
