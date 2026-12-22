@@ -63,6 +63,7 @@
     <div class="thread-view">
       <div id="thread-title" class="thread-title">Choose a conversation</div>
       <div class="thread-toolbar"><input id="message-search" type="search" placeholder="Find in this chat…" disabled><select id="message-filter" aria-label="Filter messages" disabled><option value="all">All messages</option><option value="pinned">Pinned only</option><option value="saved">Saved only</option></select><button id="thread-refresh" class="secondary" type="button" disabled>Refresh chat</button></div>
+      <div class="bulk-message-tools"><label><input id="bulk-message-select-visible" type="checkbox" disabled> Select visible messages</label><span id="bulk-message-count">0 selected</span><select id="bulk-message-action" aria-label="Bulk message action"><option value="pin">Pin selected</option><option value="unpin">Unpin selected</option><option value="save">Save selected</option><option value="unsave">Unsave selected</option></select><button id="bulk-message-apply" type="button" disabled>Apply</button><button id="bulk-message-clear" class="secondary" type="button" disabled>Clear</button></div>
       <div id="thread" class="thread"><p class="muted">Incoming Instagram messages appear here after webhook setup.</p></div>
       <div id="typing-preview" class="typing-preview" hidden><span class="typing-dots"><i></i><i></i><i></i></span><span>Typing…</span></div>
       <div class="contact-tools">
