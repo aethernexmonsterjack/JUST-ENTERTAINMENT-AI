@@ -52,9 +52,50 @@ async function load(){
     renderControlStatus(data);
     const messages=await api('/api/messages');
     $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
-    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle(),loadFollowUps()]);
+    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle(),loadFollowUps(),loadAdminConsole(),loadGeneratedImages()]);
   }catch(error){console.error(error)}
 }
+
+async function loadAdminConsole(){
+  const panel=$('admin-console');
+  try{
+    const me=await api('/api/me');
+    const label=me.username+' · '+String(me.role).toUpperCase();
+    $('current-admin-label').textContent=label;
+    $('current-admin-label-top').textContent=label;
+    if(me.role!=='owner'){panel.hidden=true;return}
+    panel.hidden=false;
+    const rows=await api('/api/admin-users');
+    $('admin-user-list').innerHTML=rows.length?rows.map(item=>'<div class="admin-user-row"><div class="admin-user-meta"><strong>'+safe(item.username)+'</strong><small>'+safe(item.role.toUpperCase())+' · created '+safe(time(item.created_at))+'</small><small>'+(item.last_login_at?'Last login '+safe(time(item.last_login_at)):'Never signed in')+'</small></div><select data-admin-role="'+item.id+'" aria-label="Role for '+safe(item.username)+'"><option value="admin" '+(item.role==='admin'?'selected':'')+'>Admin</option><option value="operator" '+(item.role==='operator'?'selected':'')+'>Operator</option><option value="viewer" '+(item.role==='viewer'?'selected':'')+'>Viewer</option></select><label class="admin-active"><input type="checkbox" data-admin-active="'+item.id+'" '+(item.is_active?'checked':'')+'> Active</label><input type="password" data-admin-password="'+item.id+'" placeholder="New password (optional)" minlength="12" maxlength="128" autocomplete="new-password"><button type="button" class="secondary" data-admin-save="'+item.id+'">Save</button><button type="button" class="danger" data-admin-delete="'+item.id+'">Delete</button></div>').join(''):'<p class="muted">No additional admin accounts created yet.</p>';
+    $('admin-user-list').querySelectorAll('[data-admin-save]').forEach(button=>button.onclick=async()=>{
+      const id=button.dataset.adminSave;
+      const role=$('admin-user-list').querySelector('[data-admin-role="'+id+'"]').value;
+      const is_active=$('admin-user-list').querySelector('[data-admin-active="'+id+'"]').checked;
+      const password=$('admin-user-list').querySelector('[data-admin-password="'+id+'"]').value;
+      button.disabled=true;
+      try{await api('/api/admin-users/'+id,{method:'PUT',body:JSON.stringify({role,is_active,...(password?{password}:{})})});alert('Admin account updated. Existing sessions for this account were revoked.');await loadAdminConsole()}
+      catch(error){showError(error)}
+      finally{button.disabled=false}
+    });
+    $('admin-user-list').querySelectorAll('[data-admin-delete]').forEach(button=>button.onclick=async()=>{
+      if(!confirm('Delete this admin account? Their active sessions will stop working.'))return;
+      button.disabled=true;
+      try{await api('/api/admin-users/'+button.dataset.adminDelete,{method:'DELETE'});await loadAdminConsole()}
+      catch(error){showError(error)}
+      finally{button.disabled=false}
+    });
+  }catch(error){if(panel)panel.hidden=true;console.warn('Admin console unavailable',error)}
+}
+$('admin-user-form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=$('admin-user-form').querySelector('button');button.disabled=true;
+  try{
+    await api('/api/admin-users',{method:'POST',body:JSON.stringify({username:$('new-admin-username').value.trim(),password:$('new-admin-password').value,role:$('new-admin-role').value})});
+    $('admin-user-form').reset();await loadAdminConsole();
+  }catch(error){showError(error)}
+  finally{button.disabled=false}
+};
+
 async function loadSetup(){
   const data=await api('/api/setup/checklist');
   $('webhook-url').textContent='Webhook URL: '+data.webhook_url;
@@ -116,6 +157,64 @@ $('backup-import-file').onchange=async event=>{
   finally{event.target.value=''}
 };
 $('archive-query').addEventListener('keydown',event=>{if(event.key==='Escape'){$('archive-query').value='';$('archive-results').innerHTML=''}});
+
+async function loadGeneratedImages(){
+  const box=$('generated-image-gallery');
+  if(!box)return;
+  try{
+    const items=await api('/api/ai/images?limit=40');
+    if(!items.length){box.innerHTML='<p class="muted">No saved generated images yet.</p>';return}
+    box.innerHTML=items.map(item=>'<article class="generated-image-card"><img loading="lazy" src="'+safe(item.preview_url)+'" alt="Generated AI artwork"><p>'+safe(item.prompt.slice(0,220))+'</p><small>'+safe(time(item.created_at))+'</small><div class="generated-image-actions"><button type="button" class="secondary" data-image-copy="'+item.id+'">Copy public URL</button><button type="button" class="secondary" data-image-use="'+item.id+'">Use in post planner</button><button type="button" class="danger" data-image-delete="'+item.id+'">Delete</button></div></article>').join('');
+    box.querySelectorAll('[data-image-copy]').forEach(button=>button.onclick=()=>copyGeneratedImage(Number(button.dataset.imageCopy)));
+    box.querySelectorAll('[data-image-use]').forEach(button=>button.onclick=()=>useGeneratedImage(Number(button.dataset.imageUse)));
+    box.querySelectorAll('[data-image-delete]').forEach(button=>button.onclick=()=>deleteGeneratedImage(Number(button.dataset.imageDelete)));
+  }catch(error){box.innerHTML='<p class="error-text">'+safe(error.message)+'</p>'}
+}
+async function generatedImageInfo(id){
+  const items=await api('/api/ai/images?limit=100');
+  const item=items.find(row=>row.id===id);
+  if(!item)throw new Error('Generated image not found.');
+  return item;
+}
+async function copyGeneratedImage(id){
+  try{
+    const item=await generatedImageInfo(id);
+    if(location.protocol!=='https:')throw new Error('Public HTTPS link is unavailable. Configure PUBLIC_BASE_URL on your host.');
+    await navigator.clipboard.writeText(location.origin+item.preview_url);
+    alert('Generated image URL copied.');
+  }catch(error){showError(error)}
+}
+async function useGeneratedImage(id){
+  try{
+    const item=await generatedImageInfo(id);
+    if(location.protocol!=='https:')throw new Error('Publishing requires a public HTTPS URL. Configure PUBLIC_BASE_URL on your host.');
+    $('publish-type').value='IMAGE';$('publish-type').onchange();
+    $('publish-url').value=location.origin+item.preview_url;
+    $('publish-url').scrollIntoView({behavior:'smooth',block:'center'});
+    alert('Image added to the post planner. Review and schedule before publishing.');
+  }catch(error){showError(error)}
+}
+async function deleteGeneratedImage(id){
+  if(!confirm('Permanently delete this generated image?'))return;
+  try{await api('/api/ai/images/'+id,{method:'DELETE'});await loadGeneratedImages()}
+  catch(error){showError(error)}
+}
+$('image-generation-form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=$('image-generation-submit');button.disabled=true;button.textContent='Generating…';
+  $('generated-image-gallery').innerHTML='<p class="muted">Request sent to the image provider…</p>';
+  try{
+    const result=await api('/api/ai/images/generate',{method:'POST',body:JSON.stringify({
+      prompt:$('image-generation-prompt').value,size:$('image-generation-size').value,
+      quality:$('image-generation-quality').value,output_format:$('image-generation-format').value,
+      count:Number($('image-generation-count').value)
+    })});
+    await loadGeneratedImages();
+    if(!result.public_urls_available)alert('Images are saved and previewable. Configure PUBLIC_BASE_URL with your public HTTPS origin before Instagram publishing.');
+  }catch(error){$('generated-image-gallery').innerHTML='<p class="error-text">'+safe(error.message)+'</p>'}
+  finally{button.disabled=false;button.textContent='Generate images'}
+};
+
 async function loadThreads(){
   const threads=await api('/api/threads');
   allThreads=threads;

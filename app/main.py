@@ -1,14 +1,17 @@
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
 import logging
 import random
+import secrets
 import re
 import time
 import uuid
 import mimetypes
+import httpx
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,6 +45,7 @@ from app.meta_api import (
 )
 from app.scheduler import scheduler_loop
 from app.models import (
+    AdminUser,
     AuditEvent,
     Contact,
     FAQEntry,
@@ -134,6 +138,26 @@ signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
 LOGIN_WINDOW_SECONDS = 300
 LOGIN_MAX_ATTEMPTS = 5
 _login_attempts: dict[str, list[float]] = {}
+
+
+class AdminUserCreatePayload(BaseModel):
+    username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=128)
+    role: Literal["admin", "operator", "viewer"] = "operator"
+
+
+class AdminUserUpdatePayload(BaseModel):
+    role: Literal["admin", "operator", "viewer"] | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=12, max_length=128)
+
+
+class ImageGenerationPayload(BaseModel):
+    prompt: str = Field(min_length=4, max_length=2000)
+    size: Literal["auto", "1024x1024", "1536x1024", "1024x1536"] = "1024x1024"
+    quality: Literal["auto", "low", "medium", "high", "xhigh", "max"] = "high"
+    output_format: Literal["png", "jpeg", "webp"] = "png"
+    count: int = Field(default=1, ge=1, le=4)
 
 
 class ControlPayload(BaseModel):
@@ -254,17 +278,77 @@ def config_issues():
     return issues
 
 
-def logged(req: Request) -> bool:
+ADMIN_ROLE_PERMISSIONS = {
+    "owner": {"read", "operate", "manage"},
+    "admin": {"read", "operate", "manage"},
+    "operator": {"read", "operate"},
+    "viewer": {"read"},
+}
+
+
+def hash_admin_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    rounds = 310000
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    return "pbkdf2_sha256$" + str(rounds) + "$" + base64.urlsafe_b64encode(salt).decode() + "$" + base64.urlsafe_b64encode(digest).decode()
+
+
+def verify_admin_password(password: str, encoded: str) -> bool:
     try:
-        data = signer.loads(req.cookies.get("je_session", ""), max_age=43200)
-        return data.get("u") == settings.admin_username
-    except (BadSignature, SignatureExpired, AttributeError):
+        algorithm, rounds_text, salt_text, digest_text = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        rounds = int(rounds_text)
+        if rounds < 100000 or rounds > 1000000:
+            return False
+        salt = base64.urlsafe_b64decode(salt_text.encode())
+        expected = base64.urlsafe_b64decode(digest_text.encode())
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
         return False
 
 
-def admin(req: Request):
-    if not logged(req):
+def session_claims(req: Request):
+    try:
+        data = signer.loads(req.cookies.get("je_session", ""), max_age=43200)
+    except (BadSignature, SignatureExpired, AttributeError):
+        return None
+    username = str(data.get("u") or "")
+    if not username:
+        return None
+    if username == settings.admin_username and not data.get("admin_id"):
+        return {"u": username, "role": "owner", "bootstrap": True}
+    admin_id = data.get("admin_id")
+    if not isinstance(admin_id, int) or admin_id <= 0:
+        return None
+    with Session(engine) as db:
+        user = db.get(AdminUser, admin_id)
+        if not user or not user.is_active or user.username != username:
+            return None
+        if int(data.get("session_version", 0)) != int(user.session_version or 1):
+            return None
+        return {"u": user.username, "admin_id": user.id, "role": user.role, "bootstrap": False}
+
+
+def logged(req: Request) -> bool:
+    return session_claims(req) is not None
+
+
+def admin(req: Request, permission: str = "read"):
+    claims = session_claims(req)
+    if not claims:
         raise HTTPException(status_code=401, detail="Admin login required")
+    if permission not in ADMIN_ROLE_PERMISSIONS.get(claims["role"], set()):
+        raise HTTPException(status_code=403, detail="Your admin role cannot perform this action.")
+    return claims
+
+
+def owner_admin(req: Request):
+    claims = admin(req, "read")
+    if claims["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Only an owner can manage admin accounts.")
+    return claims
 
 
 def protect_browser(req: Request):
@@ -444,25 +528,31 @@ def login_page():
 
 
 @app.post("/login")
-def login(req: Request, username: str = Form(...), password: str = Form(...)):
+def login(req: Request, username: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
     if login_limited(req):
         raise HTTPException(status_code=429, detail="Too many login attempts. Try again in five minutes.")
-    if username != settings.admin_username or not hmac.compare_digest(
+    clean_username = username.strip()
+    claims = None
+    if clean_username == settings.admin_username and hmac.compare_digest(
         password.encode("utf-8"), settings.admin_password.encode("utf-8")
     ):
-        record_login_failure(req)
-        raise HTTPException(status_code=401, detail="Invalid username or password")
+        claims = {"u": clean_username, "role": "owner", "bootstrap": True}
+    else:
+        user = db.scalar(select(AdminUser).where(func.lower(AdminUser.username) == clean_username.lower()))
+        if user and user.is_active and verify_admin_password(password, user.password_hash):
+            user.last_login_at = datetime.now(timezone.utc)
+            db.commit()
+            claims = {"u": user.username, "admin_id": user.id, "session_version": int(user.session_version or 1)}
+        else:
+            record_login_failure(req)
+            raise HTTPException(status_code=401, detail="Invalid username or password")
     ip = req.client.host if req.client else "unknown"
     _login_attempts.pop(ip, None)
     response = RedirectResponse("/admin", status_code=303)
     response.set_cookie(
-        "je_session",
-        signer.dumps({"u": username}),
-        httponly=True,
+        "je_session", signer.dumps(claims), httponly=True,
         secure=settings.environment.lower() == "production",
-        samesite="strict",
-        max_age=43200,
-        path="/",
+        samesite="strict", max_age=43200, path="/",
     )
     return response
 
@@ -480,6 +570,77 @@ def dashboard(req: Request):
     if not logged(req):
         return RedirectResponse("/login")
     return Path("app/static/dashboard.html").read_text(encoding="utf-8")
+
+
+
+@app.get("/api/me")
+def current_admin_profile(req: Request):
+    claims = admin(req)
+    return {"username": claims["u"], "role": claims["role"], "is_bootstrap_owner": bool(claims.get("bootstrap"))}
+
+
+@app.get("/api/admin-users")
+def list_admin_users(req: Request, db: Session = Depends(get_db)):
+    owner_admin(req)
+    rows = db.scalars(select(AdminUser).order_by(AdminUser.created_at.asc())).all()
+    return [{
+        "id": item.id, "username": item.username, "role": item.role,
+        "is_active": item.is_active,
+        "created_at": item.created_at.isoformat() if item.created_at else "",
+        "last_login_at": item.last_login_at.isoformat() if item.last_login_at else None,
+    } for item in rows]
+
+
+@app.post("/api/admin-users", status_code=201)
+def create_admin_user(payload: AdminUserCreatePayload, req: Request, db: Session = Depends(get_db)):
+    owner_admin(req)
+    username = payload.username.strip()
+    if username.casefold() == settings.admin_username.casefold():
+        raise HTTPException(status_code=409, detail="This username is reserved for the environment owner.")
+    if db.scalar(select(AdminUser).where(func.lower(AdminUser.username) == username.lower())):
+        raise HTTPException(status_code=409, detail="An admin with this username already exists.")
+    item = AdminUser(username=username, password_hash=hash_admin_password(payload.password), role=payload.role, is_active=True)
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    audit(db, "admin_user_created", f"{username}:{payload.role}")
+    return {"id": item.id, "username": item.username, "role": item.role, "is_active": item.is_active}
+
+
+@app.put("/api/admin-users/{admin_id}")
+def update_admin_user(admin_id: int, payload: AdminUserUpdatePayload, req: Request, db: Session = Depends(get_db)):
+    actor = owner_admin(req)
+    item = db.get(AdminUser, admin_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Admin account not found.")
+    changes = payload.model_dump(exclude_unset=True)
+    if actor.get("admin_id") == item.id and ("role" in changes or changes.get("is_active") is False):
+        raise HTTPException(status_code=409, detail="You cannot change your own role or disable your current account.")
+    if "role" in changes:
+        item.role = changes["role"]
+    if "is_active" in changes:
+        item.is_active = changes["is_active"]
+    if changes.get("password"):
+        item.password_hash = hash_admin_password(changes["password"])
+    item.session_version = int(item.session_version or 1) + 1
+    db.commit()
+    audit(db, "admin_user_updated", f"{item.username}:{json.dumps({k: v for k, v in changes.items() if k != 'password'})}")
+    return {"ok": True, "id": item.id, "username": item.username, "role": item.role, "is_active": item.is_active}
+
+
+@app.delete("/api/admin-users/{admin_id}")
+def delete_admin_user(admin_id: int, req: Request, db: Session = Depends(get_db)):
+    actor = owner_admin(req)
+    item = db.get(AdminUser, admin_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Admin account not found.")
+    if actor.get("admin_id") == item.id:
+        raise HTTPException(status_code=409, detail="You cannot delete your current account.")
+    username = item.username
+    db.delete(item)
+    db.commit()
+    audit(db, "admin_user_deleted", username)
+    return {"ok": True}
 
 
 @app.get("/api/dashboard")
@@ -522,7 +683,7 @@ def setup_checklist(req: Request):
 
 @app.post("/api/control")
 def controls(payload: ControlPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     values = payload.model_dump(exclude_none=True)
     if not values:
@@ -541,7 +702,7 @@ def get_chat_style(req: Request, db: Session = Depends(get_db)):
 
 @app.post("/api/chat-style")
 def set_chat_style(payload: ChatStylePayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     save_setting(db, "chat_style", payload.style)
     audit(db, "chat_personality_updated", payload.style)
@@ -637,7 +798,7 @@ def export_archive(req: Request, db: Session = Depends(get_db)):
 @app.post("/api/import")
 async def import_archive(req: Request, db: Session = Depends(get_db)):
     """Merge a validated schema-v1 archive without triggering imported scheduled posts."""
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     raw = await req.body()
     if len(raw) > 10 * 1024 * 1024:
@@ -808,7 +969,7 @@ def conversation(
 
 @app.post("/api/conversations/{user_id}/reply")
 async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     text = payload.message.strip()
     if not text:
@@ -832,7 +993,7 @@ async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: 
 
 @app.put("/api/conversations/{user_id}/messages/{message_id}/flags")
 def update_message_flags(user_id: str, message_id: int, payload: MessageFlagsPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     message = db.get(Message, message_id)
     if not message or message.user_id != user_id:
@@ -850,7 +1011,7 @@ def update_message_flags(user_id: str, message_id: int, payload: MessageFlagsPay
 
 @app.post("/api/conversations/{user_id}/read")
 def mark_conversation_read(user_id: str, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     contact = get_or_create_contact(db, user_id)
     latest_id = db.scalar(select(func.max(Message.id)).where(Message.user_id == user_id)) or 0
@@ -861,7 +1022,7 @@ def mark_conversation_read(user_id: str, req: Request, db: Session = Depends(get
 
 @app.post("/api/conversations/{user_id}/messages/{message_id}/forward")
 async def forward_conversation_message(user_id: str, message_id: int, payload: ForwardPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     source = db.get(Message, message_id)
     if not source or source.user_id != user_id:
@@ -887,7 +1048,7 @@ async def forward_conversation_message(user_id: str, message_id: int, payload: F
 
 @app.post("/api/conversations/{user_id}/typing")
 async def conversation_typing(user_id: str, payload: TypingPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
@@ -898,7 +1059,7 @@ async def conversation_typing(user_id: str, payload: TypingPayload, req: Request
 
 @app.post("/api/conversations/{user_id}/messages/{message_id}/reaction")
 async def react_to_message(user_id: str, message_id: int, payload: ReactionPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     message = db.get(Message, message_id)
     if not message or message.user_id != user_id or message.direction != "in" or not message.external_id:
@@ -928,7 +1089,7 @@ async def react_to_message(user_id: str, message_id: int, payload: ReactionPaylo
 
 @app.post("/api/media/cleanup")
 async def run_media_cleanup(req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     result = await asyncio.to_thread(
         cleanup_voice_uploads, VOICE_UPLOAD_DIR, settings.media_retention_days
@@ -956,7 +1117,7 @@ async def send_recorded_voice(
     upload: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
@@ -1007,7 +1168,7 @@ async def send_conversation_attachment(
     req: Request,
     db: Session = Depends(get_db),
 ):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
@@ -1067,7 +1228,7 @@ def recent_messages(req: Request, db: Session = Depends(get_db), limit: int = 10
 
 @app.post("/api/test-chat")
 async def test_chat(payload: MessagePayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     text = payload.message.strip()
     if not text:
@@ -1110,7 +1271,7 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
 
 @app.post("/api/messages/bulk/flags")
 def bulk_message_flags(payload: BulkMessageFlagsPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     if payload.pinned is None and payload.saved is None:
         raise HTTPException(status_code=422, detail="Provide pinned or saved.")
@@ -1132,7 +1293,7 @@ def bulk_message_flags(payload: BulkMessageFlagsPayload, req: Request, db: Sessi
 
 @app.post("/api/contacts/bulk")
 def bulk_contact_action(payload: BulkContactActionPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     user_ids = list(dict.fromkeys(item.strip() for item in payload.user_ids if item.strip()))
     if not user_ids or len(user_ids) > 100:
@@ -1179,7 +1340,7 @@ def bulk_contact_action(payload: BulkContactActionPayload, req: Request, db: Ses
 
 @app.put("/api/contacts/{user_id}")
 def update_contact(user_id: str, payload: ContactPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     contact = get_or_create_contact(db, user_id)
     changes = payload.model_dump(exclude_unset=True)
@@ -1253,7 +1414,7 @@ def follow_up_queue(
 
 @app.post("/api/contacts/{user_id}/follow-up/complete")
 def complete_follow_up(user_id: str, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     contact = db.get(Contact, user_id)
     if not contact:
@@ -1267,7 +1428,7 @@ def complete_follow_up(user_id: str, req: Request, db: Session = Depends(get_db)
 
 @app.post("/api/contacts/{user_id}/follow-up/snooze")
 def snooze_follow_up(user_id: str, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     contact = db.get(Contact, user_id)
     if not contact:
@@ -1289,7 +1450,7 @@ def quick_replies(req: Request, db: Session = Depends(get_db)):
 
 @app.post("/api/quick-replies")
 def create_quick_reply(payload: QuickReplyPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     item = QuickReply(title=payload.title.strip(), body=payload.body.strip())
     db.add(item)
@@ -1301,7 +1462,7 @@ def create_quick_reply(payload: QuickReplyPayload, req: Request, db: Session = D
 
 @app.delete("/api/quick-replies/{reply_id}")
 def delete_quick_reply(reply_id: int, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     item = db.get(QuickReply, reply_id)
     if not item:
@@ -1324,7 +1485,7 @@ def faqs(req: Request, db: Session = Depends(get_db)):
 
 @app.post("/api/faqs")
 def create_faq(payload: FAQPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     item = FAQEntry(
         keywords=payload.keywords.strip(),
@@ -1340,7 +1501,7 @@ def create_faq(payload: FAQPayload, req: Request, db: Session = Depends(get_db))
 
 @app.delete("/api/faqs/{faq_id}")
 def delete_faq(faq_id: int, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     item = db.get(FAQEntry, faq_id)
     if not item:
@@ -1380,9 +1541,131 @@ def serialize_scheduled_post(item: ScheduledPost):
     }
 
 
+
+IMAGE_OUTPUT_TYPES = {
+    "png": ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
+    "jpeg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+    "webp": ("image/webp", b"RIFF"),
+}
+
+
+@app.get("/generated/{token}")
+def generated_image_file(token: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise HTTPException(status_code=404, detail="Generated image not found.")
+    for extension, (mime, signature) in IMAGE_OUTPUT_TYPES.items():
+        path = VOICE_UPLOAD_DIR / (token + "." + extension)
+        if path.is_file() and not path.is_symlink():
+            return FileResponse(path, media_type=mime, headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+            })
+    raise HTTPException(status_code=404, detail="Generated image not found.")
+
+
+@app.get("/api/ai/images")
+def list_generated_images(req: Request, db: Session = Depends(get_db), limit: int = 40):
+    admin(req)
+    items = db.scalars(select(MediaAsset).where(
+        MediaAsset.user_id == "admin-generated", MediaAsset.media_type == "generated_image",
+    ).order_by(MediaAsset.id.desc()).limit(min(max(limit, 1), 100))).all()
+    return [{
+        "id": item.id, "preview_url": item.media_url, "prompt": item.analysis,
+        "created_at": item.created_at.isoformat() if item.created_at else "",
+    } for item in items]
+
+
+@app.post("/api/ai/images/generate")
+async def generate_admin_images(payload: ImageGenerationPayload, req: Request, db: Session = Depends(get_db)):
+    actor = admin(req, "operate")
+    protect_browser(req)
+    if not settings.ai_api_key:
+        raise HTTPException(status_code=503, detail="Configure AI_API_KEY to generate images.")
+    if not settings.ai_image_model.strip():
+        raise HTTPException(status_code=503, detail="Configure AI_IMAGE_MODEL.")
+    request_body = {
+        "model": settings.ai_image_model, "prompt": payload.prompt.strip(),
+        "n": payload.count, "size": payload.size, "quality": payload.quality,
+        "output_format": payload.output_format,
+        "safety_identifier": hashlib.sha256(actor["u"].encode("utf-8")).hexdigest(),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(240, connect=15)) as client:
+            response = await client.post(
+                settings.ai_base_url.rstrip("/") + "/images/generations",
+                headers={"Authorization": "Bearer " + settings.ai_api_key},
+                json=request_body,
+            )
+        if not response.is_success:
+            raise HTTPException(status_code=502, detail=f"Image provider rejected the request (HTTP {response.status_code}). Check AI_IMAGE_MODEL and image access.")
+        result = response.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        logger.warning("Image generation provider request failed: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=502, detail="Image provider request failed. Check provider URL, key and model access.")
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(data, list) or not data or len(data) > payload.count:
+        raise HTTPException(status_code=502, detail="Image provider returned an invalid number of images.")
+    mime, signature = IMAGE_OUTPUT_TYPES[payload.output_format]
+    extension = payload.output_format
+    origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
+    generated = []
+    for item in data:
+        encoded = item.get("b64_json") if isinstance(item, dict) else None
+        if not isinstance(encoded, str) or not encoded:
+            raise HTTPException(status_code=502, detail="Provider must return base64 image data for local storage.")
+        if len(encoded) > 28 * 1024 * 1024:
+            raise HTTPException(status_code=502, detail="Generated image exceeds the 20 MB storage limit.")
+        try:
+            image_bytes = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=502, detail="Provider returned invalid image data.")
+        if not image_bytes.startswith(signature) or len(image_bytes) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=502, detail="Provider returned an unexpected image format or oversized image.")
+        if payload.output_format == "webp" and image_bytes[8:12] != b"WEBP":
+            raise HTTPException(status_code=502, detail="Provider returned invalid WebP data.")
+        token = uuid.uuid4().hex
+        (VOICE_UPLOAD_DIR / (token + "." + extension)).write_bytes(image_bytes)
+        preview_url = "/generated/" + token
+        public_url = origin + preview_url if is_public_https_url(origin + preview_url) else ""
+        asset = MediaAsset(user_id="admin-generated", media_type="generated_image",
+            media_url=preview_url, mime_type=mime, analysis=payload.prompt.strip())
+        db.add(asset)
+        db.flush()
+        generated.append({"id": asset.id, "preview_url": preview_url, "public_url": public_url,
+            "prompt": payload.prompt.strip(), "size": payload.size, "quality": payload.quality,
+            "output_format": payload.output_format})
+    db.commit()
+    audit(db, "ai_images_generated", f"count={len(generated)} model={settings.ai_image_model}")
+    return {"model": settings.ai_image_model, "images": generated,
+        "public_urls_available": all(bool(item["public_url"]) for item in generated),
+        "note": "Set PUBLIC_BASE_URL to your public HTTPS origin before using generated assets for Instagram publishing."}
+
+
+@app.delete("/api/ai/images/{asset_id}")
+def delete_generated_image(asset_id: int, req: Request, db: Session = Depends(get_db)):
+    admin(req, "manage")
+    protect_browser(req)
+    item = db.get(MediaAsset, asset_id)
+    if not item or item.user_id != "admin-generated" or item.media_type != "generated_image":
+        raise HTTPException(status_code=404, detail="Generated image not found.")
+    match = re.fullmatch(r"/generated/([0-9a-f]{32})", item.media_url or "")
+    if match:
+        token = match.group(1)
+        for extension in IMAGE_OUTPUT_TYPES:
+            path = VOICE_UPLOAD_DIR / (token + "." + extension)
+            if path.is_file() and not path.is_symlink():
+                path.unlink(missing_ok=True)
+    db.delete(item)
+    db.commit()
+    audit(db, "ai_image_deleted", str(asset_id))
+    return {"ok": True}
+
+
 @app.post("/api/ai/creator-assistant")
 async def ai_creator_assistant(payload: CreatorAssistantPayload, req: Request):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     if not settings.ai_api_key:
         raise HTTPException(status_code=503, detail="Configure AI_API_KEY to use Creator Assistant.")
@@ -1415,7 +1698,7 @@ def publishing_posts(req: Request, db: Session = Depends(get_db)):
 
 @app.post("/api/publishing/posts")
 def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     if payload.media_type == "CAROUSEL":
         if not 2 <= len(payload.media_items) <= 10:
@@ -1449,7 +1732,7 @@ def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Sessi
 
 @app.post("/api/publishing/posts/{post_id}/publish-now")
 def publish_post_now(post_id: int, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     item = db.get(ScheduledPost, post_id)
     if not item or item.status != "scheduled":
@@ -1462,7 +1745,7 @@ def publish_post_now(post_id: int, req: Request, db: Session = Depends(get_db)):
 
 @app.delete("/api/publishing/posts/{post_id}")
 def cancel_scheduled_post(post_id: int, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "manage")
     protect_browser(req)
     item = db.get(ScheduledPost, post_id)
     if not item or item.status != "scheduled":
@@ -1544,7 +1827,7 @@ async def instagram_media_comments(media_id: str, req: Request, limit: int = 50)
 
 @app.post("/api/instagram/comments/{comment_id}/reply")
 async def instagram_comment_reply(comment_id: str, payload: MessagePayload, req: Request, db: Session = Depends(get_db)):
-    admin(req)
+    admin(req, "operate")
     protect_browser(req)
     try:
         result = await reply_to_comment(comment_id, payload.message)

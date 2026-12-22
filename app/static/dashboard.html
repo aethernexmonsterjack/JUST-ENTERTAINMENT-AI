@@ -9,7 +9,7 @@
 <main>
 <header>
   <div class="logo">JE</div>
-  <div class="brand"><small>JUST ENTERTAINMENT / AI CONTROL ROOM</small><h1>Chat Command Center ✦</h1></div>
+  <div class="brand"><small>JUST ENTERTAINMENT / AI CONTROL ROOM</small><h1>Chat Command Center ✦</h1><small id="current-admin-label-top" class="muted"></small></div>
   <form method="post" action="/logout"><button class="secondary">Logout</button></form>
 </header>
 
@@ -20,6 +20,17 @@
   <article><small>MEDIA ASSETS</small><strong id="media-count">—</strong></article>
   <article><small>AI ENGINE</small><strong id="ai">—</strong></article>
   <article><small>INSTAGRAM</small><strong id="ig">—</strong></article>
+</section>
+
+<section class="admin-console" id="admin-console" hidden>
+  <div class="section-heading"><div><h2>Admin Accounts & Roles</h2><p class="muted">Owner-only account management. Disabled accounts and password changes revoke active sessions.</p></div><span id="current-admin-label" class="muted"></span></div>
+  <form id="admin-user-form" class="admin-user-form">
+    <input id="new-admin-username" minlength="3" maxlength="40" pattern="[A-Za-z0-9_.-]+" placeholder="Username" autocomplete="off" required>
+    <input id="new-admin-password" type="password" minlength="12" maxlength="128" placeholder="Temporary password · 12+ chars" autocomplete="new-password" required>
+    <select id="new-admin-role"><option value="operator">Operator · inbox work</option><option value="admin">Admin · manage system</option><option value="viewer">Viewer · read only</option></select>
+    <button type="submit">Create admin</button>
+  </form>
+  <div id="admin-user-list" class="management-list"><p class="muted">Loading admin accounts…</p></div>
 </section>
 
 <section class="setup">
@@ -193,6 +204,23 @@
     <button id="creator-generate">Generate creator content</button>
   </form>
   <div id="creator-output" class="creator-output"><p class="muted">AI-generated content will appear here for review and editing.</p></div>
+</section>
+
+
+<section class="image-generation-studio">
+  <div class="section-heading"><div><h2>AI Image Generation Studio</h2><p class="muted">Create original PNG, JPEG or WebP artwork, save it to your media folder, and reuse a public HTTPS URL for posts.</p></div></div>
+  <form id="image-generation-form" class="stack-form">
+    <textarea id="image-generation-prompt" rows="3" maxlength="2000" placeholder="Describe the image: subject, art direction, composition, lighting and background…" required></textarea>
+    <div class="image-generation-controls">
+      <select id="image-generation-size"><option value="1024x1024">Square · 1:1</option><option value="1536x1024">Landscape · 3:2</option><option value="1024x1536">Portrait · 2:3</option><option value="auto">Automatic size</option></select>
+      <select id="image-generation-quality"><option value="high">High quality</option><option value="medium">Medium quality</option><option value="low">Draft / low cost</option><option value="xhigh">Extra high</option><option value="max">Maximum</option><option value="auto">Automatic</option></select>
+      <select id="image-generation-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select>
+      <select id="image-generation-count"><option value="1">1 image</option><option value="2">2 images</option><option value="3">3 images</option><option value="4">4 images</option></select>
+    </div>
+    <button id="image-generation-submit" type="submit">Generate images</button>
+    <p class="muted">Uses AI_API_KEY and AI_IMAGE_MODEL through your configured provider. Image generation may incur provider charges. Generated files remain on persistent storage until deleted.</p>
+  </form>
+  <div id="generated-image-gallery" class="generated-image-gallery"><p class="muted">Your recent generated images will appear here.</p></div>
 </section>
 
 <section class="creator-insights">

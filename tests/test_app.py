@@ -789,3 +789,133 @@ def test_follow_up_snooze_rejects_contact_without_active_reminder():
         authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
         response = authenticated.post("/api/contacts/no-active-reminder/follow-up/snooze")
         assert response.status_code == 409
+
+
+
+def _owner_client():
+    from app.config import settings
+    from app.main import signer
+    authenticated = TestClient(app)
+    authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+    return authenticated
+
+
+def test_multi_admin_create_login_roles_and_session_revocation():
+    from app.db import SessionLocal
+    from app.models import AdminUser
+
+    owner = _owner_client()
+    created = owner.post("/api/admin-users", json={
+        "username": "inbox_operator",
+        "password": "a-strong-temporary-password",
+        "role": "operator",
+    })
+    assert created.status_code == 201
+    admin_id = created.json()["id"]
+
+    login = TestClient(app)
+    response = login.post("/login", data={
+        "username": "inbox_operator",
+        "password": "a-strong-temporary-password",
+    }, follow_redirects=False)
+    assert response.status_code == 303
+    assert login.get("/api/me").json()["role"] == "operator"
+    assert login.get("/api/messages").status_code == 200
+    assert login.post("/api/control", json={"bot_enabled": False}).status_code == 403
+    assert login.post("/api/conversations/no-contact/reply", json={"message": "hello"}).status_code == 503
+
+    updated = owner.put(f"/api/admin-users/{admin_id}", json={"is_active": False})
+    assert updated.status_code == 200
+    assert login.get("/api/me").status_code == 401
+    with SessionLocal() as db:
+        user = db.get(AdminUser, admin_id)
+        assert user is not None and user.is_active is False
+
+
+def test_viewer_role_is_read_only_and_cannot_manage_accounts():
+    from app.db import SessionLocal
+    from app.main import hash_admin_password
+    from app.models import AdminUser
+
+    with SessionLocal() as db:
+        user = AdminUser(username="read_only_admin",
+            password_hash=hash_admin_password("another-strong-password"),
+            role="viewer", is_active=True)
+        db.add(user)
+        db.commit()
+        user_id = user.id
+
+    viewer = TestClient(app)
+    response = viewer.post("/login", data={
+        "username": "read_only_admin",
+        "password": "another-strong-password",
+    }, follow_redirects=False)
+    assert response.status_code == 303
+    assert viewer.get("/api/me").json()["role"] == "viewer"
+    assert viewer.get("/api/messages").status_code == 200
+    assert viewer.post("/api/control", json={"bot_enabled": False}).status_code == 403
+    assert viewer.get("/api/admin-users").status_code == 403
+    assert _owner_client().delete(f"/api/admin-users/{user_id}").status_code == 200
+
+
+def test_admin_password_hash_is_salted_and_verifiable():
+    from app.main import hash_admin_password, verify_admin_password
+    first = hash_admin_password("testing-a-strong-password")
+    second = hash_admin_password("testing-a-strong-password")
+    assert first != second
+    assert verify_admin_password("testing-a-strong-password", first)
+    assert not verify_admin_password("wrong-password", first)
+    assert not verify_admin_password("testing-a-strong-password", "plain-text")
+
+
+def test_image_generation_requires_admin():
+    assert client.post("/api/ai/images/generate", json={"prompt": "A cinematic flower garden"}).status_code == 401
+
+
+def test_image_generation_saves_image_and_returns_preview(monkeypatch, tmp_path):
+    import base64
+    from app.config import settings
+    import app.main as main_module
+
+    png_data = b"\\x89PNG\\r\\n\\x1a\\n" + b"test-image-bytes"
+    encoded = base64.b64encode(png_data).decode("ascii")
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        def json(self):
+            return {"data": [{"b64_json": encoded}]}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["json"] = kwargs["json"]
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "ai_api_key", "test-image-key")
+    monkeypatch.setattr(settings, "ai_image_model", "test-image-model")
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(main_module, "VOICE_UPLOAD_DIR", tmp_path)
+    with TestClient(app) as authenticated:
+        from app.main import signer
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/ai/images/generate", json={
+            "prompt": "A cinematic flower garden at sunset",
+            "size": "1024x1024", "quality": "high",
+            "output_format": "png", "count": 1,
+        })
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert len(result["images"]) == 1
+        assert captured["url"].endswith("/images/generations")
+        assert captured["json"]["model"] == "test-image-model"
+        preview = authenticated.get(result["images"][0]["preview_url"])
+        assert preview.status_code == 200
+        assert preview.content == png_data
+        gallery = authenticated.get("/api/ai/images")
+        assert gallery.status_code == 200
+        assert gallery.json()[0]["preview_url"] == result["images"][0]["preview_url"]

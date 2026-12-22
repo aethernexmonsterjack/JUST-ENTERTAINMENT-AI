@@ -221,3 +221,23 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .follow-up-item-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .follow-up-item-actions button{font-size:11px;padding:7px 9px}
 @media(max-width:760px){.follow-up-item{align-items:stretch;flex-direction:column}.follow-up-actions{width:100%}.follow-up-actions select,.follow-up-actions button{width:100%}.follow-up-item-actions button{flex:1}}
+
+
+/* Multi-admin access console */
+.admin-user-form{display:grid;grid-template-columns:1fr 1.2fr 1fr auto;gap:8px}
+.admin-user-row{display:grid;grid-template-columns:minmax(130px,1fr) 130px 90px minmax(140px,1fr) auto auto;gap:8px;align-items:center;padding:10px;background:#120e1a;border:1px solid #ffffff18;border-radius:9px}
+.admin-user-meta{display:grid;gap:4px;min-width:0}.admin-user-meta strong{overflow-wrap:anywhere}.admin-user-meta small{font-size:10px}
+.admin-active{display:flex;align-items:center;gap:5px;font-size:11px}.admin-user-row button{font-size:11px;padding:7px 9px}
+@media(max-width:900px){.admin-user-form{grid-template-columns:1fr 1fr}.admin-user-row{grid-template-columns:1fr 1fr}.admin-user-meta{grid-column:1/-1}}
+@media(max-width:520px){.admin-user-form,.admin-user-row{grid-template-columns:1fr}.admin-user-meta{grid-column:1}}
+
+/* AI image generation gallery */
+.image-generation-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.generated-image-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-top:14px}
+.generated-image-card{min-width:0;padding:10px;background:#120e1a;border:1px solid #ffffff1b;border-radius:11px}
+.generated-image-card img{width:100%;aspect-ratio:1;object-fit:contain;background:#0b0811;border-radius:8px}
+.generated-image-card p{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.generated-image-card small{font-size:10px}
+.generated-image-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.generated-image-actions button{font-size:10px;padding:6px 8px}
+@media(max-width:760px){.image-generation-controls{grid-template-columns:1fr 1fr}}

@@ -19,7 +19,7 @@ Single-branch Instagram entertainment bot starter.
 Requires an eligible Instagram professional account and Meta developer app, configured permissions and webhook subscriptions. Set Meta credentials as deployment secrets. Webhook URL: https://YOUR-HOST/webhooks/instagram. Meta approval may be required.
 
 ## Important limits
-This is an expanded starter, not a fully production-certified platform. Scheduled image/Reels publishing, Meta account insights, recent post listing, comment reading and comment replies are implemented, subject to account eligibility, API permissions and review. Media generation, multi-admin roles, billing and guaranteed 24/7 hosting are not implemented. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
+This is an expanded starter, not a fully production-certified platform. Scheduled image/Reels publishing, Meta account insights, recent post listing, comment reading and comment replies are implemented, subject to account eligibility, API permissions and review. AI image generation and database-backed multi-admin roles are included. Billing still needs a merchant account, provider credentials and a product-specific integration; guaranteed 24/7 hosting depends on the selected host and plan. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
 
 
 ## Instagram media understanding
@@ -185,3 +185,18 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Open a conversation directly from the queue, mark a reminder complete, or snooze it for 24 hours. Every change is recorded in the admin audit log.
 - Reminder timestamps are stored in the database and included in archive backup/restore.
 - Reminders are internal admin workflow metadata; they do not automatically send Instagram messages, email or push notifications.
+
+
+## Multi-admin accounts and roles
+- The environment-configured ADMIN_USERNAME / ADMIN_PASSWORD remains the break-glass owner account.
+- Owners can add database-backed Admin, Operator and Viewer accounts from the Admin Accounts & Roles panel.
+- Account passwords use salted PBKDF2-SHA256 hashes. Disabled accounts and password/role/status changes revoke active sessions.
+- Admin and Owner roles can manage bot settings, contacts, FAQs, quick replies and publishing. Operators can work the inbox, send/reply/react, use follow-ups and generate content/images. Viewers have read-only dashboard and inbox access.
+- Only an Owner can create, edit or delete admin accounts. The environment owner account cannot be removed by dashboard actions.
+
+## AI image generation
+- The Image Generation Studio calls the configured OpenAI-compatible `/images/generations` endpoint using AI_API_KEY and AI_IMAGE_MODEL.
+- Images are saved as token-addressed files in MEDIA_UPLOAD_DIR and displayed in the admin gallery. Admins can delete saved generated assets; Operators can generate and reuse them.
+- Set AI_IMAGE_MODEL to a model supported by the configured provider (default: `gpt-image-2.6-flare`). This local-storage flow requires base64 image output; hosted-URL-only provider responses are not accepted.
+- Set PUBLIC_BASE_URL to the app's public HTTPS origin and use persistent storage. Without a public HTTPS origin, previews work in the dashboard but Meta cannot fetch the images for publishing.
+- Image generation may incur provider usage charges. It creates new artwork; it does not yet edit uploaded reference images.

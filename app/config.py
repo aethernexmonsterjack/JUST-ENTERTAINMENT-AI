@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_base_url: str = "https://api.openai.com/v1"
     ai_model: str = "auto"
+    ai_image_model: str = "gpt-image-2.6-flare"
     ai_fallback_model: str = "grok-3-mini"
     meta_verify_token: str = "change-this-token"
     meta_app_secret: str = ""
