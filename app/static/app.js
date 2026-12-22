@@ -83,6 +83,22 @@ $('chat-style').onchange=async()=>{
   finally{select.disabled=false}
 };
 
+async function searchArchive(query){
+  const box=$('archive-results');
+  const term=String(query||'').trim();
+  if(term.length<2){box.textContent='Enter at least 2 characters to search the full archive.';return}
+  box.innerHTML='<p class="muted">Searching full message history…</p>';
+  try{
+    const results=await api('/api/search?q='+encodeURIComponent(term)+'&limit=60');
+    if(!results.length){box.innerHTML='<p class="muted">No archived messages matched.</p>';return}
+    box.innerHTML='<div class="archive-result-heading">'+results.length+' matching messages</div>'+results.map(item=>
+      '<button type="button" class="archive-result" data-archive-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.text.slice(0,220))+'</span><small>'+safe(item.direction)+' · '+safe(time(item.time))+'</small></button>'
+    ).join('');
+    box.querySelectorAll('[data-archive-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.archiveUser));
+  }catch(error){box.textContent='Archive search failed: '+error.message}
+}
+$('archive-search-form').onsubmit=event=>{event.preventDefault();searchArchive($('archive-query').value)};
+$('archive-query').addEventListener('keydown',event=>{if(event.key==='Escape'){$('archive-query').value='';$('archive-results').innerHTML=''}});
 async function loadThreads(){
   const threads=await api('/api/threads');
   allThreads=threads;
