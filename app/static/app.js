@@ -37,7 +37,7 @@ async function load(){
     $('human').checked=data.human_takeover;
     const messages=await api('/api/messages');
     $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
-    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity()]);
+    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing()]);
   }catch(error){console.error(error)}
 }
 async function loadSetup(){
@@ -118,6 +118,89 @@ async function loadActivity(){
   const items=await api('/api/activity');
   $('activity-list').innerHTML=items.map(item=>'<div class="activity-item"><strong>'+safe(item.action)+'</strong><span>'+safe(item.details)+'</span><small>'+safe(time(item.time))+'</small></div>').join('')||'<p class="muted">No admin actions recorded yet.</p>';
 }
+
+
+async function loadPublishing(){
+  const items=await api('/api/publishing/posts');
+  $('publishing-list').innerHTML=items.length?items.map(item=>{
+    const actions=item.status==='scheduled'
+      ?'<button class="secondary" data-publish-now="'+item.id+'">Publish now</button><button class="danger" data-cancel-publish="'+item.id+'">Cancel</button>'
+      :'';
+    const published=item.permalink&&item.status==='published'
+      ?'<a href="'+safe(item.permalink)+'" target="_blank" rel="noopener noreferrer">Open Instagram post</a>'
+      :'';
+    return '<div class="management-item"><div><strong>'+safe(item.media_type)+' · '+safe(item.status.toUpperCase())+'</strong><p>'+safe(item.caption)+'</p><small>'+safe(time(item.scheduled_for))+'</small><p class="error-text">'+safe(item.error)+'</p>'+published+'</div><div class="action-stack">'+actions+'</div></div>';
+  }).join(''):'<p class="muted">No scheduled or published posts yet.</p>';
+  document.querySelectorAll('[data-publish-now]').forEach(button=>button.onclick=async()=>{
+    try{await api('/api/publishing/posts/'+button.dataset.publishNow+'/publish-now',{method:'POST'});await loadPublishing()}
+    catch(error){showError(error)}
+  });
+  document.querySelectorAll('[data-cancel-publish]').forEach(button=>button.onclick=async()=>{
+    try{await api('/api/publishing/posts/'+button.dataset.cancelPublish,{method:'DELETE'});await loadPublishing()}
+    catch(error){showError(error)}
+  });
+}
+function insightValue(item){
+  const value=item.values?.length?item.values[item.values.length-1].value:item.value;
+  if(value===undefined||value===null)return '—';
+  return typeof value==='object'?JSON.stringify(value):String(value);
+}
+async function loadInsights(){
+  $('insights-grid').innerHTML='<p class="muted">Loading Meta insights…</p>';
+  try{
+    const [insights,posts]=await Promise.all([
+      api('/api/instagram/insights'),
+      api('/api/instagram/media?limit=12')
+    ]);
+    const metrics=insights.data||[];
+    $('insights-grid').innerHTML=metrics.length?metrics.map(item=>'<article class="insight-card"><small>'+safe(item.title||item.name)+'</small><strong>'+safe(insightValue(item))+'</strong><p>'+safe(item.description||item.period||'')+'</p></article>').join(''):'<p class="muted">Meta returned no insight metrics for this account.</p>';
+    const rows=posts.data||[];
+    $('recent-posts').innerHTML=rows.length?rows.map(item=>{
+      const title=(item.caption||item.media_type||'Instagram media').slice(0,160);
+      return '<div class="management-item"><div><strong>'+safe(item.media_type||'POST')+'</strong><p>'+safe(title)+'</p><small>'+safe(time(item.timestamp))+' · '+safe(item.like_count??'—')+' likes · '+safe(item.comments_count??'—')+' comments</small></div><div class="action-stack"><button class="secondary" data-comments="'+safe(item.id)+'">View comments</button>'+(item.permalink?'<a href="'+safe(item.permalink)+'" target="_blank" rel="noopener noreferrer">Open post</a>':'')+'</div></div>';
+    }).join(''):'<p class="muted">No recent media was returned.</p>';
+    document.querySelectorAll('[data-comments]').forEach(button=>button.onclick=()=>loadComments(button.dataset.comments));
+  }catch(error){
+    $('insights-grid').innerHTML='<p class="error-text">'+safe(error.message)+'</p>';
+    $('recent-posts').innerHTML='<p class="muted">Insights require an eligible account, valid Meta token and approved insights/media permissions.</p>';
+  }
+}
+async function loadComments(mediaId){
+  $('comments-panel').innerHTML='<h3>Post comments</h3><p class="muted">Loading…</p>';
+  try{
+    const result=await api('/api/instagram/media/'+encodeURIComponent(mediaId)+'/comments');
+    const comments=result.data||[];
+    $('comments-panel').innerHTML='<h3>Comments · '+comments.length+'</h3>'+(comments.length?comments.map(item=>'<article class="comment-card"><strong>@'+safe(item.username||item.from?.username||'instagram-user')+'</strong><p>'+safe(item.text||'')+'</p><small>'+safe(time(item.timestamp))+'</small><form class="comment-reply-form" data-comment-form="'+safe(item.id)+'"><input name="message" placeholder="Reply to this comment…" maxlength="1000" required><button>Send reply</button></form></article>').join(''):'<p class="muted">No comments returned for this post.</p>');
+    document.querySelectorAll('[data-comment-form]').forEach(form=>form.onsubmit=async event=>{
+      event.preventDefault();
+      const button=form.querySelector('button');button.disabled=true;
+      try{
+        await api('/api/instagram/comments/'+encodeURIComponent(form.dataset.commentForm)+'/reply',{method:'POST',body:JSON.stringify({message:form.elements.message.value})});
+        form.outerHTML='<p class="muted">Reply sent.</p>';
+      }catch(error){showError(error);button.disabled=false}
+    });
+  }catch(error){$('comments-panel').innerHTML='<p class="error-text">'+safe(error.message)+'</p>'}
+}
+
+
+$('publish-form').onsubmit=async event=>{
+  event.preventDefault();
+  const localTime=$('publish-time').value;
+  if(!localTime){showError(new Error('Schedule date and time required'));return}
+  const button=$('publish-form').querySelector('button');
+  button.disabled=true;
+  try{
+    await api('/api/publishing/posts',{method:'POST',body:JSON.stringify({
+      media_type:$('publish-type').value,
+      media_url:$('publish-url').value.trim(),
+      caption:$('publish-caption').value,
+      scheduled_for:new Date(localTime).toISOString()
+    })});
+    $('publish-form').reset();await loadPublishing();
+  }catch(error){showError(error)}
+  finally{button.disabled=false}
+};
+$('load-insights').onclick=loadInsights;
 
 $('bot').onchange=event=>control('bot_enabled',event.target.checked);
 $('human').onchange=event=>control('human_takeover',event.target.checked);
