@@ -568,3 +568,24 @@ def test_bulk_message_flags_reject_missing_ids_without_partial_update():
     with SessionLocal() as db:
         assert db.get(Message, message_id).pinned is False
 
+
+
+def test_threads_expose_bulk_filter_contact_state():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact, Message
+
+    with SessionLocal() as db:
+        db.add(Contact(user_id="bulk-ui-contact", bot_enabled=False, tags="vip, creator", blocked=True))
+        db.add(Message(user_id="bulk-ui-contact", direction="in", text="hello"))
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.get("/api/threads")
+        assert response.status_code == 200
+        item = next(row for row in response.json() if row["user"] == "bulk-ui-contact")
+        assert item["blocked"] is True
+        assert item["bot_enabled"] is False
+        assert item["tags"] == "vip, creator"
