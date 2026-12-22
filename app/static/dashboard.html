@@ -44,7 +44,7 @@
 </section>
 
 <section class="inbox-section">
-  <div class="inbox-head"><div><h2>Instagram DM Inbox</h2><p class="muted">Select a conversation to view history, media and contact controls.</p></div><button id="refresh" class="secondary">Refresh</button></div>
+  <div class="inbox-head"><div><h2>Instagram DM Inbox</h2><p class="muted">Select a conversation to view history, media, persistent memory and per-contact reply controls.</p></div><button id="refresh" class="secondary">Refresh</button></div>
   <div class="inbox">
     <aside><div class="inbox-label">CONVERSATIONS</div><input id="thread-search" class="thread-search" type="search" placeholder="Search people or messages…" autocomplete="off"><div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
     <div class="thread-view">
@@ -57,10 +57,14 @@
           <input id="contact-name" placeholder="Display name" maxlength="160" disabled>
           <input id="contact-tags" placeholder="Tags (comma separated)" maxlength="500" disabled>
           <textarea id="contact-note" rows="2" placeholder="Private admin note…" maxlength="3000" disabled></textarea>
+          <textarea id="contact-memory" rows="3" placeholder="Long-term chat memory for the AI (facts, preferences, boundaries, ongoing topics)…" maxlength="5000" disabled></textarea>
         </div>
         <div class="contact-flags">
           <label><input id="contact-blocked" type="checkbox" disabled> Block bot</label>
           <label><input id="contact-optout" type="checkbox" disabled> Opted out</label>
+          <label><input id="contact-delay-enabled" type="checkbox" disabled> Delayed replies for this contact only</label>
+          <input id="contact-delay-min" type="number" min="0" max="120" value="3" aria-label="Minimum delay seconds" disabled>
+          <input id="contact-delay-max" type="number" min="0" max="120" value="12" aria-label="Maximum delay seconds" disabled>
           <button id="save-contact" class="secondary" disabled>Save contact</button>
         </div>
       </div>
