@@ -1,0 +1,40 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.media import safe_media_url
+from app.entertainment import reply
+
+client = TestClient(app)
+
+
+def test_health_is_public_and_minimal():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_admin_api_requires_login():
+    response = client.get("/api/dashboard")
+    assert response.status_code == 401
+
+
+def test_media_host_allowlist():
+    assert safe_media_url("https://scontent.xx.fbcdn.net/media.jpg")
+    assert safe_media_url("https://lookaside.fbsbx.com/media")
+    assert safe_media_url("https://scontent.cdninstagram.com/media.jpg")
+    assert safe_media_url("https://graph.facebook.com/v23.0/media")
+
+
+def test_media_host_allowlist_rejects_spoofing_and_non_https():
+    assert not safe_media_url("http://fbcdn.net/image.jpg")
+    assert not safe_media_url("https://facebook.com.attacker.example/image.jpg")
+    assert not safe_media_url("https://evilfacebook.com/image.jpg")
+    assert not safe_media_url("https://user@facebook.com/image.jpg")
+    assert not safe_media_url("javascript:alert(1)")
+
+
+def test_parameterized_entertainment_commands():
+    assert "Usage" not in reply("/choose tea | coffee")
+    assert "compatibility" in reply("/ship Alex | Sam")
+    assert "%" in reply("/rate my vibe")
+    assert "/faq" in reply("/help") or "/joke" in reply("/help")
