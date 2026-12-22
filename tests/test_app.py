@@ -96,3 +96,29 @@ def test_carousel_rejects_unsupported_item_and_private_url():
             assert False, "invalid carousel item must be rejected"
         except MetaAPIError:
             pass
+
+
+
+def test_creator_assistant_endpoint_requires_admin_login():
+    response = client.post(
+        "/api/ai/creator-assistant",
+        json={"task": "caption", "brief": "Pakistani student memes", "tone": "funny"},
+    )
+    assert response.status_code == 401
+
+
+def test_creator_assistant_payload_validation():
+    from pydantic import ValidationError
+    from app.main import CreatorAssistantPayload
+
+    valid = CreatorAssistantPayload(
+        task="reel_script",
+        brief="A funny day at university",
+        tone="funny",
+    )
+    assert valid.task == "reel_script"
+    try:
+        CreatorAssistantPayload(task="hack", brief="test", tone="friendly")
+        assert False, "unknown creator task must be rejected"
+    except ValidationError:
+        pass
