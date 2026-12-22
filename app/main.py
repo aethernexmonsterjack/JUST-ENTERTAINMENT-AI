@@ -82,7 +82,7 @@ class ControlPayload(BaseModel):
 
 
 class ChatStylePayload(BaseModel):
-    style: Literal["long_flirty", "dark_flirty", "dark_rage", "gojo_vibe", "sukuna_vibe", "denji_vibe", "roast", "sigma_aura", "mixed", "friendly"]
+    style: Literal["long_flirty", "dark_flirty", "dark_rage", "gojo_vibe", "sukuna_vibe", "denji_vibe", "sebastian_vibe", "dazai_vibe", "nanami_vibe", "kaneki_vibe", "roast", "sigma_aura", "mixed", "friendly"]
 
 
 class MessagePayload(BaseModel):
