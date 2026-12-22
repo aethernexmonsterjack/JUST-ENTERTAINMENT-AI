@@ -522,7 +522,16 @@ async def react_to_message(user_id: str, message_id: int, payload: ReactionPaylo
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
         raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
-    allowed = {"❤️", "😂", "😍", "😮", "😢", "😡", "👍", "🔥", "🥰", "🎉"}
+    allowed = {
+        "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔", "❣️", "💕", "💞", "💓", "💗", "💖", "💘", "💝",
+        "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "☺️", "😚", "😙",
+        "🥲", "😋", "😛", "😜", "🤪", "😝", "🤑", "🤗", "🤭", "🫢", "🫣", "🤫", "🤔", "🫡", "🤐", "🤨", "😐", "😑", "😶", "🫥",
+        "😏", "😒", "🙄", "😬", "😮", "😯", "😲", "😳", "🥺", "🥹", "😦", "😧", "😨", "😰", "😥", "😢", "😭", "😱", "😖", "😣",
+        "😞", "😓", "😩", "😫", "🥱", "😤", "😡", "😠", "🤬", "😈", "👿", "💀", "☠️", "🤡", "👻", "👽", "🤖", "💩",
+        "👍", "👎", "👏", "🙌", "🫶", "🤝", "🙏", "💪", "🫰", "🤌", "✌️", "🤞", "🫵", "👀", "💅",
+        "🔥", "💯", "✨", "⭐", "🌟", "💫", "⚡", "🌈", "☀️", "🌙", "🌹", "🌷", "🪷", "🍀", "🎀", "🎉", "🎊", "🥳", "🏆", "💐",
+        "🍿", "☕", "🍓", "🍒", "🧸", "🦋", "🫧", "🪩", "🚀", "💸", "💍", "🫀", "🧿", "🕊️", "🪦", "🚩"
+    }
     emoji = payload.emoji
     if emoji is not None and emoji not in allowed:
         raise HTTPException(status_code=422, detail="Choose a supported reaction.")
