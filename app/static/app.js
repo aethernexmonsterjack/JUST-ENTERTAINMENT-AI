@@ -104,7 +104,7 @@ async function loadThread(){
   }catch(error){$('thread').textContent=error.message}
 }
 async function clearReply(){replyToMessage=null;$('reply-context').hidden=true;$('reply-context').textContent=''}
-function loadContact(){
+async function loadContact(){
   if(!activeUser)return;
   const contacts=await api('/api/contacts');
   const contact=contacts.find(item=>item.user_id===activeUser)||{};
