@@ -756,6 +756,8 @@ def threads(req: Request, db: Session = Depends(get_db), limit: int = 100):
             "time": message.created_at.isoformat() if message.created_at else "",
             "blocked": bool(contact.blocked) if contact else False,
             "opted_out": bool(contact.opted_out) if contact else False,
+            "bot_enabled": bool(contact.bot_enabled) if contact else True,
+            "tags": contact.tags if contact else "",
             "unread_count": int(db.scalar(select(func.count(Message.id)).where(Message.user_id == message.user_id, Message.direction == "in", Message.id > (contact.last_read_message_id if contact else 0))) or 0),
         }
         for message, contact in rows
