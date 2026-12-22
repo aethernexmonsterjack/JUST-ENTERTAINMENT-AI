@@ -13,7 +13,7 @@ Single-branch Instagram entertainment bot starter.
 2. Install Python 3.11+: pip install -r requirements.txt
 3. Start: uvicorn app.main:app --host 0.0.0.0 --port 8000
 4. Open /admin and sign in with configured admin credentials.
-5. Run tests: pytest
+5. Run tests: python -m pytest -q
 
 ## Instagram
 Requires an eligible Instagram professional account and Meta developer app, configured permissions and webhook subscriptions. Set Meta credentials as deployment secrets. Webhook URL: https://YOUR-HOST/webhooks/instagram. Meta approval may be required.
@@ -48,7 +48,7 @@ This project does not automate Meta App Review or grant permissions. Exact permi
 GitHub Actions checks Python syntax and runs the automated test suite on pushes to `main` and pull requests targeting `main`.
 
 
-CI uses a SHA-256-aware Git initialization step because this repository was created with Git's SHA-256 object format.
+CI uses SHA-256-compatible checkout and runs compile checks plus `python -m pytest -q`.
 
 
 CI source tree verification step checks that application files are included in the checked out commit.
