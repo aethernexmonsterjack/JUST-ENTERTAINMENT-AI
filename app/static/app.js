@@ -179,17 +179,17 @@ async function generatedImageInfo(id){
 async function copyGeneratedImage(id){
   try{
     const item=await generatedImageInfo(id);
-    if(location.protocol!=='https:')throw new Error('Public HTTPS link is unavailable. Configure PUBLIC_BASE_URL on your host.');
-    await navigator.clipboard.writeText(location.origin+item.preview_url);
+    if(!item.public_url)throw new Error('Public HTTPS link is unavailable. Configure PUBLIC_BASE_URL on your host.');
+    await navigator.clipboard.writeText(item.public_url);
     alert('Generated image URL copied.');
   }catch(error){showError(error)}
 }
 async function useGeneratedImage(id){
   try{
     const item=await generatedImageInfo(id);
-    if(location.protocol!=='https:')throw new Error('Publishing requires a public HTTPS URL. Configure PUBLIC_BASE_URL on your host.');
+    if(!item.public_url)throw new Error('Publishing requires a public HTTPS URL. Configure PUBLIC_BASE_URL on your host.');
     $('publish-type').value='IMAGE';$('publish-type').onchange();
-    $('publish-url').value=location.origin+item.preview_url;
+    $('publish-url').value=item.public_url;
     $('publish-url').scrollIntoView({behavior:'smooth',block:'center'});
     alert('Image added to the post planner. Review and schedule before publishing.');
   }catch(error){showError(error)}

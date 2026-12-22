@@ -1543,8 +1543,8 @@ def serialize_scheduled_post(item: ScheduledPost):
 
 
 IMAGE_OUTPUT_TYPES = {
-    "png": ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
-    "jpeg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+    "png": ("image/png", bytes.fromhex("89504e470d0a1a0a")),
+    "jpeg": ("image/jpeg", bytes.fromhex("ffd8ff")),
     "webp": ("image/webp", b"RIFF"),
 }
 
@@ -1566,11 +1566,14 @@ def generated_image_file(token: str):
 @app.get("/api/ai/images")
 def list_generated_images(req: Request, db: Session = Depends(get_db), limit: int = 40):
     admin(req)
+    origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
     items = db.scalars(select(MediaAsset).where(
         MediaAsset.user_id == "admin-generated", MediaAsset.media_type == "generated_image",
     ).order_by(MediaAsset.id.desc()).limit(min(max(limit, 1), 100))).all()
     return [{
-        "id": item.id, "preview_url": item.media_url, "prompt": item.analysis,
+        "id": item.id, "preview_url": item.media_url,
+        "public_url": origin + item.media_url if is_public_https_url(origin + item.media_url) else "",
+        "prompt": item.analysis,
         "created_at": item.created_at.isoformat() if item.created_at else "",
     } for item in items]
 

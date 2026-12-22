@@ -877,7 +877,7 @@ def test_image_generation_saves_image_and_returns_preview(monkeypatch, tmp_path)
     from app.config import settings
     import app.main as main_module
 
-    png_data = b"\\x89PNG\\r\\n\\x1a\\n" + b"test-image-bytes"
+    png_data = bytes.fromhex("89504e470d0a1a0a") + b"test-image-bytes"
     encoded = base64.b64encode(png_data).decode("ascii")
     captured = {}
 
