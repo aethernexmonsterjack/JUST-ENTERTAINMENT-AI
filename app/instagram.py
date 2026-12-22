@@ -12,7 +12,7 @@ async def send_text(recipient: str, text: str) -> bool:
         return False
 
     url = (
-        f"https://graph.facebook.com/{settings.meta_graph_version}/"
+        f"https://{settings.meta_api_host}/{settings.meta_graph_version}/"
         f"{settings.instagram_account_id}/messages"
     )
     try:
