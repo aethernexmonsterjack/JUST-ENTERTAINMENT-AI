@@ -117,6 +117,27 @@ async def _wait_for_container(container_id: str, label: str):
     raise MetaAPIError(f"{label} is still processing at Meta. Try again later.")
 
 
+def parse_carousel_items(media_url: str):
+    import json
+
+    try:
+        items = json.loads(media_url)
+    except (TypeError, ValueError) as exc:
+        raise MetaAPIError("Carousel media list is invalid") from exc
+    if not isinstance(items, list) or not 2 <= len(items) <= 10:
+        raise MetaAPIError("Carousel must contain between 2 and 10 images/videos")
+    normalized = []
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            raise MetaAPIError(f"Carousel item {index} format is invalid")
+        item_type = str(item.get("media_type", "IMAGE")).upper()
+        item_url = str(item.get("media_url", ""))
+        if item_type not in {"IMAGE", "VIDEO"} or not is_public_https_url(item_url):
+            raise MetaAPIError(f"Carousel item {index} must be an IMAGE or VIDEO with a public HTTPS URL")
+        normalized.append({"media_type": item_type, "media_url": item_url})
+    return normalized
+
+
 async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
     kind = media_type.upper()
     supported = {"IMAGE", "REELS", "CAROUSEL", "STORY_IMAGE", "STORY_VIDEO"}
@@ -124,6 +145,10 @@ async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
         raise MetaAPIError("Unsupported publishing type")
     if not settings.instagram_account_id:
         raise MetaAPIError("INSTAGRAM_ACCOUNT_ID is not configured")
+
+    items = parse_carousel_items(media_url) if kind == "CAROUSEL" else None
+    if kind != "CAROUSEL" and not is_public_https_url(media_url):
+        raise MetaAPIError("Media URL must be a public HTTPS URL")
 
     quota = await get_publishing_quota()
     if quota["remaining"] < 1:
@@ -134,22 +159,10 @@ async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
 
     caption = caption[:2200]
     if kind == "CAROUSEL":
-        import json
-
-        try:
-            items = json.loads(media_url)
-        except (TypeError, ValueError) as exc:
-            raise MetaAPIError("Carousel media list is invalid") from exc
-        if not isinstance(items, list) or not 2 <= len(items) <= 20:
-            raise MetaAPIError("Carousel must contain between 2 and 20 images/videos")
         child_ids = []
         for index, item in enumerate(items, start=1):
-            if not isinstance(item, dict):
-                raise MetaAPIError("Carousel item format is invalid")
-            item_type = str(item.get("media_type", "IMAGE")).upper()
-            item_url = str(item.get("media_url", ""))
-            if item_type not in {"IMAGE", "VIDEO"} or not is_public_https_url(item_url):
-                raise MetaAPIError(f"Carousel item {index} must be an IMAGE or VIDEO with a public HTTPS URL")
+            item_type = item["media_type"]
+            item_url = item["media_url"]
             child_payload = {"is_carousel_item": "true"}
             if item_type == "IMAGE":
                 child_payload["image_url"] = item_url
@@ -168,13 +181,11 @@ async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
             f"{settings.instagram_account_id}/media",
             data={
                 "media_type": "CAROUSEL",
-                "children": json.dumps(child_ids),
+                "children": ",".join(child_ids),
                 "caption": caption,
             },
         )
     else:
-        if not is_public_https_url(media_url):
-            raise MetaAPIError("Media URL must be a public HTTPS URL")
         payload = {}
         if kind == "IMAGE":
             payload.update({"image_url": media_url, "caption": caption})
