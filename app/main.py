@@ -246,11 +246,11 @@ async def make_reply(db: Session, user_id: str, text: str):
         return faq
     # The incoming message has already been persisted. Exclude it here because answer()
     # appends the current user message itself.
-    history = thread_messages(db, user_id, limit=13)
+    history = thread_messages(db, user_id, limit=21)
     if history and history[-1].direction == "in" and history[-1].text == text:
         history = history[:-1]
     style = setting(db, "chat_style", "long_flirty")
-    return await answer(text, ai_history(history[-12:]), style=style) or (
+    return await answer(text, ai_history(history[-20:]), style=style) or (
         "😎 Main yahan hoon! /help likho ya apna sawal poochho."
     )
 
