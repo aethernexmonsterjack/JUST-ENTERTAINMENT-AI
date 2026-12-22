@@ -1,153 +1,692 @@
-import hashlib,hmac
-from fastapi import FastAPI,Request,Depends,HTTPException,Form
-from fastapi.responses import HTMLResponse,RedirectResponse,PlainTextResponse
+import hashlib
+import hmac
+import json
+import logging
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from itsdangerous import URLSafeTimedSerializer,BadSignature,SignatureExpired
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from sqlalchemy import select,func
-from app.config import settings
-from app.db import Base,engine,get_db
-from app.models import Message,Setting,MediaAsset\nfrom app.media import download_media,inspect_image,transcribe_audio,inspect_video
-from app.entertainment import reply as fun_reply
+
 from app.ai import answer
+from app.config import settings
+from app.db import Base, engine, get_db
+from app.entertainment import reply as fun_reply
 from app.instagram import send_text
-app=FastAPI(title=settings.app_name)
+from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio
+from app.models import (
+    AuditEvent,
+    Contact,
+    FAQEntry,
+    MediaAsset,
+    Message,
+    ProcessedWebhookEvent,
+    QuickReply,
+    Setting,
+)
+
+logger = logging.getLogger(__name__)
+app = FastAPI(title=settings.app_name, version="2.0.0")
 Base.metadata.create_all(bind=engine)
-app.mount('/static',StaticFiles(directory='app/static'),name='static')
-signer=URLSafeTimedSerializer(settings.secret_key,salt='je-admin')
-def logged(req):
- try:return signer.loads(req.cookies.get('je_session',''),max_age=43200).get('u')==settings.admin_username
- except (BadSignature,SignatureExpired):return False
-def admin(req):
- if not logged(req):raise HTTPException(401,'Admin login required')
-def setting(db,k,d=''):
- x=db.get(Setting,k);return x.value if x else d
-def save(db,k,v):
- x=db.get(Setting,k)
- if x:x.value=v
- else:db.add(Setting(key=k,value=v))
- db.commit()
-def thread(db,user,limit=30):
- items=db.scalars(select(Message).where(Message.user_id==user).order_by(Message.id.desc()).limit(limit)).all()
- return list(reversed(items))
-def ai_history(items):
- return [{'role':'assistant' if m.direction=='out' else 'user','content':m.text} for m in items]
-async def make_reply(db,user,text):
- command=fun_reply(text)
- if command:return command
- return await answer(text,ai_history(thread(db,user,12))) or '😎 Main yahan hoon! /help likho ya apna sawal poochho.'
-@app.get('/')
-def root():return RedirectResponse('/admin')
-@app.get('/health')
-def health():return {'status':'ok'}
-@app.get('/login',response_class=HTMLResponse)
-def login_page():return "<html><head><link rel='stylesheet' href='/static/style.css'></head><body class='login'><form method='post' action='/login' class='login-card'><h1>JUST ENTERTAINMENT</h1><input name='username' placeholder='Username' required><input name='password' type='password' placeholder='Password' required><button>Sign in</button></form></body></html>"
-@app.post('/login')
-def login(username:str=Form(...),password:str=Form(...)):
- if username!=settings.admin_username or not hmac.compare_digest(password,settings.admin_password):return HTMLResponse('Invalid login',status_code=401)
- r=RedirectResponse('/admin',303);r.set_cookie('je_session',signer.dumps({'u':username}),httponly=True,secure=settings.environment=='production',samesite='lax',max_age=43200);return r
-@app.post('/logout')
-def logout():
- r=RedirectResponse('/login',303);r.delete_cookie('je_session');return r
-@app.get('/admin',response_class=HTMLResponse)
-def dashboard(req:Request):
- if not logged(req):return RedirectResponse('/login')
- return open('app/static/dashboard.html',encoding='utf8').read()
-@app.get('/api/dashboard')
-def stats(req:Request,db:Session=Depends(get_db)):
- admin(req)
- return {'total':db.scalar(select(func.count(Message.id))) or 0,'incoming':db.scalar(select(func.count(Message.id)).where(Message.direction=='in')) or 0,'bot_enabled':setting(db,'bot_enabled','true')=='true','human_takeover':setting(db,'human_takeover','false')=='true','ai_configured':bool(settings.ai_api_key),'instagram_configured':bool(settings.meta_access_token and settings.instagram_account_id)}
-@app.post('/api/control')
-def controls(p:dict,req:Request,db:Session=Depends(get_db)):
- admin(req)
- for k,v in p.items():
-  if k not in ('bot_enabled','human_takeover'):raise HTTPException(400,'Unknown control')
-  save(db,k,'true' if v else 'false')
- return {'ok':True}
-@app.get('/api/threads')
-def threads(req:Request,db:Session=Depends(get_db)):
- admin(req)
- rows=db.execute(select(Message.user_id,func.max(Message.id).label('last_id'),func.max(Message.created_at).label('last_time')).where(Message.user_id!='admin-test').group_by(Message.user_id).order_by(func.max(Message.id).desc()).limit(100)).all()
- result=[]
- for user,last_id,last_time in rows:
-  last=db.get(Message,last_id)
-  result.append({'user':user,'last_message':last.text[:180] if last else '', 'time':last_time.isoformat() if last_time else ''})
- return result
-@app.get('/api/conversations/{user_id}')
-def conversation(user_id:str,req:Request,db:Session=Depends(get_db)):
- admin(req)
- return [{'id':m.id,'user':m.user_id,'direction':m.direction,'text':m.text,'time':m.created_at.isoformat(),'handed_off':m.handed_off} for m in thread(db,user_id,100)]
-@app.post('/api/conversations/{user_id}/reply')
-async def manual_reply(user_id:str,p:dict,req:Request,db:Session=Depends(get_db)):
- admin(req)
- text=str(p.get('message','')).strip()[:1500]
- if not text:raise HTTPException(400,'Message required')
- if not settings.meta_access_token or not settings.instagram_account_id:raise HTTPException(503,'Instagram credentials are not configured')
- sent=await send_text(user_id,text)
- if not sent:raise HTTPException(502,'Meta did not accept the message. Check token, permissions and messaging window.')
- db.add(Message(user_id=user_id,direction='out',text=text,handed_off=False));db.commit()
- return {'ok':True}
-@app.get('/api/conversations/{user_id}/media')
-def conversation_media(user_id:str,req:Request,db:Session=Depends(get_db)):
- admin(req)
- rows=db.scalars(select(MediaAsset).where(MediaAsset.user_id==user_id).order_by(MediaAsset.id.desc()).limit(50)).all()
- return [{'id':m.id,'type':m.media_type,'url':m.media_url,'mime':m.mime_type,'analysis':m.analysis,'time':m.created_at.isoformat()} for m in reversed(rows)]
-@app.get('/api/messages')
-def messages(req:Request,db:Session=Depends(get_db)):
- admin(req);items=db.scalars(select(Message).order_by(Message.id.desc()).limit(100)).all()
- return [{'user':m.user_id,'direction':m.direction,'text':m.text[:400],'time':m.created_at.isoformat()} for m in items]
-@app.post('/api/test-chat')
-async def test(p:dict,req:Request,db:Session=Depends(get_db)):
- admin(req);t=str(p.get('message',''))[:1500].strip()
- if not t:raise HTTPException(400,'Message required')
- db.add(Message(user_id='admin-test',direction='in',text=t));db.commit()
- out=await make_reply(db,'admin-test',t)
- db.add(Message(user_id='admin-test',direction='out',text=out));db.commit()
- return {'reply':out}
-@app.get('/webhooks/instagram')
-def verify(req:Request):
- q=req.query_params
- if q.get('hub.mode')=='subscribe' and q.get('hub.verify_token')==settings.meta_verify_token:return PlainTextResponse(q.get('hub.challenge',''))
- raise HTTPException(403,'Webhook verification failed')
-@app.post('/webhooks/instagram')
-async def webhook(req:Request,db:Session=Depends(get_db)):
- raw=await req.body()
- if not settings.meta_app_secret:raise HTTPException(503,'META_APP_SECRET not configured')
- sig='sha256='+hmac.new(settings.meta_app_secret.encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(sig,req.headers.get('x-hub-signature-256','')):raise HTTPException(403,'Invalid signature')
- body=await req.json()
- for entry in body.get('entry',[]):
-  for event in entry.get('messaging',[]):
-   sender=(event.get('sender') or {}).get('id');msg=event.get('message') or {}
-   if not sender or msg.get('is_echo'):continue
-   t=(msg.get('text') or '').strip()
-   descriptions=[]
-   attachments=list(msg.get('attachments') or [])
-   story_ref=(msg.get('reply_to') or {}).get('story') or msg.get('story') or {}
-   if story_ref.get('url') and not attachments: attachments.append({'type':'story_mention','payload':{'url':story_ref['url']}})
-   for attachment in attachments:
-    payload=attachment.get('payload') or {};url=payload.get('url') or payload.get('attachment_url')
-    kind=(attachment.get('type') or 'file').lower()
-    if not url: descriptions.append(kind+" attachment received; media URL unavailable from Meta.");continue
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
+LOGIN_WINDOW_SECONDS = 300
+LOGIN_MAX_ATTEMPTS = 5
+_login_attempts: dict[str, list[float]] = {}
+
+
+class ControlPayload(BaseModel):
+    bot_enabled: bool | None = None
+    human_takeover: bool | None = None
+
+
+class MessagePayload(BaseModel):
+    message: str = Field(min_length=1, max_length=1500)
+
+
+class ContactPayload(BaseModel):
+    display_name: str | None = Field(default=None, max_length=160)
+    note: str | None = Field(default=None, max_length=3000)
+    tags: str | None = Field(default=None, max_length=500)
+    blocked: bool | None = None
+    opted_out: bool | None = None
+
+
+class QuickReplyPayload(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class FAQPayload(BaseModel):
+    keywords: str = Field(min_length=1, max_length=500)
+    response: str = Field(min_length=1, max_length=2000)
+    enabled: bool = True
+
+
+def config_issues():
+    issues = []
+    if settings.environment.lower() == "production":
+        if len(settings.secret_key) < 32 or settings.secret_key in ("change-me", "replace-with-long-random-secret"):
+            issues.append("Set SECRET_KEY to a random value of at least 32 characters.")
+        if settings.admin_password == "change-this-password" or len(settings.admin_password) < 12:
+            issues.append("Set ADMIN_PASSWORD to a unique password of at least 12 characters.")
+        if not settings.meta_app_secret:
+            issues.append("Set META_APP_SECRET before accepting Instagram webhooks.")
+        if not settings.meta_verify_token or settings.meta_verify_token == "change-this-token":
+            issues.append("Set a private META_VERIFY_TOKEN.")
+    return issues
+
+
+def logged(req: Request) -> bool:
     try:
-     data,mime=await download_media(url)
-     if kind in ('image','story_mention'): analysis=await inspect_image(data,mime)
-     elif kind in ('audio','voice'): analysis=await transcribe_audio(data,"instagram-voice.ogg")
-     elif kind in ('video','reel'): analysis=await inspect_video(data)
-     else: analysis="Attachment received ("+mime+"). Preview may be available."
-     asset=MediaAsset(user_id=sender,media_type=kind,media_url=url,mime_type=mime,analysis=analysis)
-     db.add(asset);db.commit()
-     descriptions.append(kind.upper()+" analysis: "+analysis)
-    except Exception as exc:
-     descriptions.append(kind+" attachment received; automatic analysis unavailable: "+str(exc)[:180])
-   if not t and not descriptions:continue
-   incoming=t or "User sent media."
-   if descriptions:incoming+="\\n"+"\\n".join(descriptions)
-   db.add(Message(user_id=sender,direction='in',text=incoming));db.commit()
-   if setting(db,'bot_enabled','true')=='true' and setting(db,'human_takeover','false')!='true':
-    out=await make_reply(db,sender,incoming)
-    sent=await send_text(sender,out)
-    if sent:db.add(Message(user_id=sender,direction='out',text=out))
-    else:db.add(Message(user_id=sender,direction='out',text=out,handed_off=True))
+        data = signer.loads(req.cookies.get("je_session", ""), max_age=43200)
+        return data.get("u") == settings.admin_username
+    except (BadSignature, SignatureExpired, AttributeError):
+        return False
+
+
+def admin(req: Request):
+    if not logged(req):
+        raise HTTPException(status_code=401, detail="Admin login required")
+
+
+def protect_browser(req: Request):
+    origin = req.headers.get("origin")
+    if origin:
+        parsed = urlsplit(origin)
+        request_host = req.headers.get("host", "").lower()
+        if parsed.scheme not in ("http", "https") or parsed.netloc.lower() != request_host:
+            raise HTTPException(status_code=403, detail="Cross-origin request blocked")
+    if req.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        raise HTTPException(status_code=403, detail="Cross-site request blocked")
+
+
+def login_limited(req: Request):
+    now = time.monotonic()
+    ip = req.client.host if req.client else "unknown"
+    recent = [stamp for stamp in _login_attempts.get(ip, []) if now - stamp < LOGIN_WINDOW_SECONDS]
+    _login_attempts[ip] = recent
+    return len(recent) >= LOGIN_MAX_ATTEMPTS
+
+
+def record_login_failure(req: Request):
+    ip = req.client.host if req.client else "unknown"
+    _login_attempts.setdefault(ip, []).append(time.monotonic())
+
+
+def setting(db: Session, key: str, default: str = "") -> str:
+    item = db.get(Setting, key)
+    return item.value if item else default
+
+
+def save_setting(db: Session, key: str, value: str):
+    item = db.get(Setting, key)
+    if item:
+        item.value = value
+    else:
+        db.add(Setting(key=key, value=value))
     db.commit()
- return {'status':'ok'}
+
+
+def audit(db: Session, action: str, details: str = ""):
+    db.add(AuditEvent(action=action[:100], details=details[:2000]))
+    db.commit()
+
+
+def thread_messages(db: Session, user_id: str, limit: int = 50, after_id: int = 0):
+    statement = (
+        select(Message)
+        .where(Message.user_id == user_id, Message.id > after_id)
+        .order_by(Message.id.asc())
+        .limit(min(max(limit, 1), 100))
+    )
+    return list(db.scalars(statement).all())
+
+
+def ai_history(items):
+    return [
+        {"role": "assistant" if item.direction == "out" else "user", "content": item.text}
+        for item in items
+    ]
+
+
+def find_faq(db: Session, text: str):
+    normalized = text.casefold()
+    entries = db.scalars(
+        select(FAQEntry).where(FAQEntry.enabled.is_(True)).order_by(FAQEntry.id.asc())
+    ).all()
+    for item in entries:
+        terms = [term.strip().casefold() for term in item.keywords.split(",") if term.strip()]
+        if any(term in normalized for term in terms):
+            return item.response
+    return None
+
+
+async def make_reply(db: Session, user_id: str, text: str):
+    command = fun_reply(text)
+    if command:
+        return command
+    faq = find_faq(db, text)
+    if faq:
+        return faq
+    # The incoming message has already been persisted. Exclude it here because answer()
+    # appends the current user message itself.
+    history = thread_messages(db, user_id, limit=13)
+    if history and history[-1].direction == "in" and history[-1].text == text:
+        history = history[:-1]
+    return await answer(text, ai_history(history[-12:])) or (
+        "😎 Main yahan hoon! /help likho ya apna sawal poochho."
+    )
+
+
+def get_or_create_contact(db: Session, user_id: str):
+    contact = db.get(Contact, user_id)
+    if not contact:
+        contact = Contact(user_id=user_id)
+        db.add(contact)
+        db.flush()
+    return contact
+
+
+def serialize_message(item: Message):
+    return {
+        "id": item.id,
+        "user": item.user_id,
+        "direction": item.direction,
+        "text": item.text,
+        "time": item.created_at.isoformat() if item.created_at else "",
+        "handed_off": item.handed_off,
+    }
+
+
+@app.get("/")
+def root():
+    return RedirectResponse("/admin")
+
+
+@app.get("/health")
+def health():
+    # Liveness endpoint deliberately does not expose configuration or secret status.
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    issues = config_issues()
+    if issues:
+        raise HTTPException(status_code=503, detail={"status": "needs_configuration", "issues": issues})
+    try:
+        with Session(engine) as db:
+            db.execute(select(1))
+    except Exception:
+        logger.exception("Readiness database check failed")
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ready"}
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="stylesheet" href="/static/style.css"></head><body class="login">
+    <form method="post" action="/login" class="login-card"><h1>JUST ENTERTAINMENT</h1>
+    <p class="muted">Private admin access</p><input name="username" autocomplete="username" placeholder="Username" required>
+    <input name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+    <button>Sign in</button></form></body></html>"""
+
+
+@app.post("/login")
+def login(req: Request, username: str = Form(...), password: str = Form(...)):
+    if login_limited(req):
+        raise HTTPException(status_code=429, detail="Too many login attempts. Try again in five minutes.")
+    if username != settings.admin_username or not hmac.compare_digest(
+        password.encode("utf-8"), settings.admin_password.encode("utf-8")
+    ):
+        record_login_failure(req)
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    ip = req.client.host if req.client else "unknown"
+    _login_attempts.pop(ip, None)
+    response = RedirectResponse("/admin", status_code=303)
+    response.set_cookie(
+        "je_session",
+        signer.dumps({"u": username}),
+        httponly=True,
+        secure=settings.environment.lower() == "production",
+        samesite="strict",
+        max_age=43200,
+        path="/",
+    )
+    return response
+
+
+@app.post("/logout")
+def logout(req: Request):
+    protect_browser(req)
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie("je_session", path="/")
+    return response
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def dashboard(req: Request):
+    if not logged(req):
+        return RedirectResponse("/login")
+    return Path("app/static/dashboard.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/dashboard")
+def dashboard_stats(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    return {
+        "total": db.scalar(select(func.count(Message.id))) or 0,
+        "incoming": db.scalar(select(func.count(Message.id)).where(Message.direction == "in")) or 0,
+        "contacts": db.scalar(select(func.count(Contact.user_id))) or 0,
+        "media": db.scalar(select(func.count(MediaAsset.id))) or 0,
+        "quick_replies": db.scalar(select(func.count(QuickReply.id))) or 0,
+        "faqs": db.scalar(select(func.count(FAQEntry.id))) or 0,
+        "bot_enabled": setting(db, "bot_enabled", "true") == "true",
+        "human_takeover": setting(db, "human_takeover", "false") == "true",
+        "ai_configured": bool(settings.ai_api_key),
+        "instagram_configured": bool(settings.meta_access_token and settings.instagram_account_id),
+        "production_warnings": config_issues(),
+    }
+
+
+@app.get("/api/setup/checklist")
+def setup_checklist(req: Request):
+    admin(req)
+    return {
+        "items": [
+            {"key": "meta_token", "label": "Instagram / Meta access token", "configured": bool(settings.meta_access_token)},
+            {"key": "account_id", "label": "Instagram professional account ID", "configured": bool(settings.instagram_account_id)},
+            {"key": "app_secret", "label": "Meta app secret for webhook signatures", "configured": bool(settings.meta_app_secret)},
+            {"key": "verify_token", "label": "Private webhook verify token", "configured": bool(settings.meta_verify_token and settings.meta_verify_token != "change-this-token")},
+            {"key": "ai_key", "label": "AI provider API key", "configured": bool(settings.ai_api_key)},
+            {"key": "admin_password", "label": "Non-default admin password", "configured": settings.admin_password != "change-this-password"},
+        ],
+        "webhook_url": str(req.base_url).rstrip("/") + "/webhooks/instagram",
+        "permissions_note": "Only request Meta permissions approved for your app and account. This app cannot grant permissions itself.",
+    }
+
+
+@app.post("/api/control")
+def controls(payload: ControlPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    values = payload.model_dump(exclude_none=True)
+    if not values:
+        raise HTTPException(status_code=400, detail="No control supplied")
+    for key, value in values.items():
+        save_setting(db, key, "true" if value else "false")
+    audit(db, "bot_controls_updated", json.dumps(values))
+    return {"ok": True, **values}
+
+
+@app.get("/api/threads")
+def threads(req: Request, db: Session = Depends(get_db), limit: int = 100):
+    admin(req)
+    limit = min(max(limit, 1), 200)
+    last_ids = (
+        select(Message.user_id, func.max(Message.id).label("last_id"))
+        .where(Message.user_id != "admin-test")
+        .group_by(Message.user_id)
+        .subquery()
+    )
+    rows = db.execute(
+        select(Message, Contact)
+        .join(last_ids, Message.id == last_ids.c.last_id)
+        .outerjoin(Contact, Contact.user_id == Message.user_id)
+        .order_by(Message.id.desc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "user": message.user_id,
+            "display_name": contact.display_name if contact else "",
+            "last_message": message.text[:180],
+            "time": message.created_at.isoformat() if message.created_at else "",
+            "blocked": bool(contact.blocked) if contact else False,
+            "opted_out": bool(contact.opted_out) if contact else False,
+        }
+        for message, contact in rows
+    ]
+
+
+@app.get("/api/conversations/{user_id}")
+def conversation(
+    user_id: str,
+    req: Request,
+    db: Session = Depends(get_db),
+    after_id: int = 0,
+    limit: int = 100,
+):
+    admin(req)
+    return [serialize_message(item) for item in thread_messages(db, user_id, limit, after_id)]
+
+
+@app.post("/api/conversations/{user_id}/reply")
+async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    text = payload.message.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message required")
+    contact = db.get(Contact, user_id)
+    if contact and (contact.blocked or contact.opted_out):
+        raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
+    if not settings.meta_access_token or not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
+    sent = await send_text(user_id, text)
+    if not sent:
+        raise HTTPException(
+            status_code=502,
+            detail="Meta did not accept the message. Check token, permissions and Instagram messaging window.",
+        )
+    db.add(Message(user_id=user_id, direction="out", text=text))
+    db.commit()
+    audit(db, "manual_reply_sent", user_id)
+    return {"ok": True}
+
+
+@app.get("/api/conversations/{user_id}/media")
+def conversation_media(user_id: str, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    rows = db.scalars(
+        select(MediaAsset)
+        .where(MediaAsset.user_id == user_id)
+        .order_by(MediaAsset.id.desc())
+        .limit(50)
+    ).all()
+    return [
+        {
+            "id": item.id,
+            "type": item.media_type,
+            "url": item.media_url if safe_media_url(item.media_url) else "",
+            "mime": item.mime_type,
+            "analysis": item.analysis,
+            "time": item.created_at.isoformat() if item.created_at else "",
+        }
+        for item in reversed(rows)
+    ]
+
+
+@app.get("/api/messages")
+def recent_messages(req: Request, db: Session = Depends(get_db), limit: int = 100):
+    admin(req)
+    items = db.scalars(
+        select(Message).order_by(Message.id.desc()).limit(min(max(limit, 1), 200))
+    ).all()
+    return [
+        {
+            "user": item.user_id,
+            "direction": item.direction,
+            "text": item.text[:400],
+            "time": item.created_at.isoformat() if item.created_at else "",
+        }
+        for item in items
+    ]
+
+
+@app.post("/api/test-chat")
+async def test_chat(payload: MessagePayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    text = payload.message.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message required")
+    db.add(Message(user_id="admin-test", direction="in", text=text))
+    db.commit()
+    output = await make_reply(db, "admin-test", text)
+    db.add(Message(user_id="admin-test", direction="out", text=output))
+    db.commit()
+    return {"reply": output}
+
+
+@app.get("/api/contacts")
+def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
+    admin(req)
+    items = db.scalars(
+        select(Contact).order_by(Contact.updated_at.desc()).limit(min(max(limit, 1), 300))
+    ).all()
+    return [
+        {
+            "user_id": item.user_id,
+            "display_name": item.display_name,
+            "note": item.note,
+            "tags": item.tags,
+            "blocked": item.blocked,
+            "opted_out": item.opted_out,
+            "updated_at": item.updated_at.isoformat() if item.updated_at else "",
+        }
+        for item in items
+    ]
+
+
+@app.put("/api/contacts/{user_id}")
+def update_contact(user_id: str, payload: ContactPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    contact = get_or_create_contact(db, user_id)
+    changes = payload.model_dump(exclude_unset=True)
+    for key, value in changes.items():
+        setattr(contact, key, value)
+    db.commit()
+    audit(db, "contact_updated", user_id + " " + json.dumps(changes))
+    return {"ok": True, "user_id": user_id, **changes}
+
+
+@app.get("/api/quick-replies")
+def quick_replies(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    rows = db.scalars(select(QuickReply).order_by(QuickReply.id.desc()).limit(100)).all()
+    return [{"id": row.id, "title": row.title, "body": row.body} for row in rows]
+
+
+@app.post("/api/quick-replies")
+def create_quick_reply(payload: QuickReplyPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    item = QuickReply(title=payload.title.strip(), body=payload.body.strip())
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    audit(db, "quick_reply_created", item.title)
+    return {"id": item.id, "title": item.title, "body": item.body}
+
+
+@app.delete("/api/quick-replies/{reply_id}")
+def delete_quick_reply(reply_id: int, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    item = db.get(QuickReply, reply_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Quick reply not found")
+    db.delete(item)
+    db.commit()
+    audit(db, "quick_reply_deleted", str(reply_id))
+    return {"ok": True}
+
+
+@app.get("/api/faqs")
+def faqs(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    rows = db.scalars(select(FAQEntry).order_by(FAQEntry.id.desc()).limit(100)).all()
+    return [
+        {"id": row.id, "keywords": row.keywords, "response": row.response, "enabled": row.enabled}
+        for row in rows
+    ]
+
+
+@app.post("/api/faqs")
+def create_faq(payload: FAQPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    item = FAQEntry(
+        keywords=payload.keywords.strip(),
+        response=payload.response.strip(),
+        enabled=payload.enabled,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    audit(db, "faq_created", item.keywords)
+    return {"id": item.id, "keywords": item.keywords, "response": item.response, "enabled": item.enabled}
+
+
+@app.delete("/api/faqs/{faq_id}")
+def delete_faq(faq_id: int, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    item = db.get(FAQEntry, faq_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="FAQ not found")
+    db.delete(item)
+    db.commit()
+    audit(db, "faq_deleted", str(faq_id))
+    return {"ok": True}
+
+
+@app.get("/api/activity")
+def activity(req: Request, db: Session = Depends(get_db), limit: int = 100):
+    admin(req)
+    rows = db.scalars(
+        select(AuditEvent).order_by(AuditEvent.id.desc()).limit(min(max(limit, 1), 200))
+    ).all()
+    return [
+        {"id": row.id, "action": row.action, "details": row.details, "time": row.created_at.isoformat() if row.created_at else ""}
+        for row in rows
+    ]
+
+
+@app.get("/webhooks/instagram")
+def verify_webhook(req: Request):
+    query = req.query_params
+    if (
+        query.get("hub.mode") == "subscribe"
+        and hmac.compare_digest(
+            query.get("hub.verify_token", ""),
+            settings.meta_verify_token,
+        )
+    ):
+        return PlainTextResponse(query.get("hub.challenge", ""))
+    raise HTTPException(status_code=403, detail="Webhook verification failed")
+
+
+async def process_attachment(db: Session, user_id: str, attachment: dict):
+    payload = attachment.get("payload") or {}
+    url = payload.get("url") or payload.get("attachment_url")
+    kind = str(attachment.get("type") or "file").lower()
+    if not url or not safe_media_url(url):
+        return f"{kind} attachment received; Meta did not provide a supported media URL."
+    data, mime = await download_media(url)
+    if kind in ("image", "story_mention"):
+        analysis = await inspect_image(data, mime)
+    elif kind in ("audio", "voice"):
+        analysis = await transcribe_audio(data, "instagram-voice.ogg")
+    elif kind in ("video", "reel"):
+        analysis = await inspect_video(data)
+    else:
+        analysis = "Attachment received (" + mime + "). Automatic analysis is not enabled for this file type."
+    db.add(
+        MediaAsset(
+            user_id=user_id,
+            media_type=kind,
+            media_url=url,
+            mime_type=mime,
+            analysis=analysis,
+        )
+    )
+    db.commit()
+    return kind.upper() + " analysis: " + analysis
+
+
+@app.post("/webhooks/instagram")
+async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
+    raw = await req.body()
+    if not settings.meta_app_secret:
+        raise HTTPException(status_code=503, detail="META_APP_SECRET is not configured")
+    expected = "sha256=" + hmac.new(
+        settings.meta_app_secret.encode("utf-8"), raw, hashlib.sha256
+    ).hexdigest()
+    supplied = req.headers.get("x-hub-signature-256", "")
+    if not hmac.compare_digest(expected, supplied):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+    try:
+        body = json.loads(raw)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
+
+    for entry in body.get("entry", []):
+        for event in entry.get("messaging", []):
+            sender = (event.get("sender") or {}).get("id")
+            message = event.get("message") or {}
+            if not sender or message.get("is_echo"):
+                continue
+            event_id = message.get("mid")
+            if not event_id:
+                serialized = json.dumps(event, sort_keys=True, separators=(",", ":"))
+                event_id = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+            if db.get(ProcessedWebhookEvent, event_id):
+                continue
+
+            text = (message.get("text") or "").strip()
+            descriptions = []
+            attachments = list(message.get("attachments") or [])
+            story_ref = (message.get("reply_to") or {}).get("story") or message.get("story") or {}
+            if story_ref.get("url") and not attachments:
+                attachments.append({"type": "story_mention", "payload": {"url": story_ref["url"]}})
+
+            for attachment in attachments[:5]:
+                try:
+                    descriptions.append(await process_attachment(db, sender, attachment))
+                except Exception as exc:
+                    logger.warning("Attachment processing failed: %s", exc.__class__.__name__)
+                    descriptions.append(str(attachment.get("type", "file")) + " received; automatic analysis was unavailable.")
+
+            if not text and not descriptions:
+                db.add(ProcessedWebhookEvent(event_id=event_id))
+                db.commit()
+                continue
+
+            contact = get_or_create_contact(db, sender)
+            normalized = text.casefold().strip()
+            if normalized in ("stop", "unsubscribe", "cancel", "opt out", "opt-out"):
+                contact.opted_out = True
+            elif normalized in ("start", "unstop", "subscribe"):
+                contact.opted_out = False
+
+            incoming = text or "User sent media."
+            if descriptions:
+                incoming += "\n" + "\n".join(descriptions)
+            db.add(Message(user_id=sender, direction="in", text=incoming))
+            db.add(ProcessedWebhookEvent(event_id=event_id))
+            db.commit()
+
+            auto_enabled = (
+                setting(db, "bot_enabled", "true") == "true"
+                and setting(db, "human_takeover", "false") != "true"
+                and not contact.blocked
+                and not contact.opted_out
+            )
+            if not auto_enabled:
+                continue
+
+            output = await make_reply(db, sender, incoming)
+            delivered = await send_text(sender, output)
+            db.add(
+                Message(
+                    user_id=sender,
+                    direction="out",
+                    text=output,
+                    handed_off=not delivered,
+                )
+            )
+            db.commit()
+
+    return {"status": "ok"}
