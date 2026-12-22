@@ -123,6 +123,8 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN priority VARCHAR(12) NOT NULL DEFAULT 'normal'")
     if 'snoozed_until' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN snoozed_until DATETIME NULL")
+    if 'follow_up_at' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN follow_up_at DATETIME NULL")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 VOICE_UPLOAD_DIR = Path(settings.media_upload_dir)
 VOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -192,6 +194,7 @@ class ContactPayload(BaseModel):
     opted_out: bool | None = None
     priority: Literal["low", "normal", "high", "urgent"] | None = None
     snoozed_until: datetime | None = None
+    follow_up_at: datetime | None = None
     bot_enabled: bool | None = None
     auto_reactions_enabled: bool | None = None
     delay_enabled: bool | None = None
@@ -596,7 +599,7 @@ def export_archive(req: Request, db: Session = Depends(get_db)):
             "delay_enabled": x.delay_enabled, "delay_min_seconds": x.delay_min_seconds,
             "delay_max_seconds": x.delay_max_seconds, "memory_summary": x.memory_summary,
             "chat_style": x.chat_style, "last_read_message_id": x.last_read_message_id,
-            "priority": x.priority, "snoozed_until": stamp(x.snoozed_until),
+            "priority": x.priority, "snoozed_until": stamp(x.snoozed_until), "follow_up_at": stamp(x.follow_up_at),
             "updated_at": stamp(x.updated_at),
         } for x in contacts],
         "messages": [{
@@ -680,6 +683,13 @@ async def import_archive(req: Request, db: Session = Depends(get_db)):
             elif isinstance(row.get("snoozed_until"), str):
                 try:
                     item.snoozed_until = datetime.fromisoformat(row["snoozed_until"].replace("Z", "+00:00"))
+                except ValueError:
+                    pass
+            if "follow_up_at" in row and row.get("follow_up_at") is None:
+                item.follow_up_at = None
+            elif isinstance(row.get("follow_up_at"), str):
+                try:
+                    item.follow_up_at = datetime.fromisoformat(row["follow_up_at"].replace("Z", "+00:00"))
                 except ValueError:
                     pass
             db.add(item)
@@ -776,6 +786,8 @@ def threads(req: Request, db: Session = Depends(get_db), limit: int = 100):
             "tags": contact.tags if contact else "",
             "priority": contact.priority if contact else "normal",
             "snoozed_until": contact.snoozed_until.isoformat() if contact and contact.snoozed_until else None,
+            "follow_up_at": contact.follow_up_at.isoformat() if contact and contact.follow_up_at else None,
+            "follow_up_at": contact.follow_up_at.isoformat() if contact and contact.follow_up_at else None,
             "unread_count": int(db.scalar(select(func.count(Message.id)).where(Message.user_id == message.user_id, Message.direction == "in", Message.id > (contact.last_read_message_id if contact else 0))) or 0),
         }
         for message, contact in rows
@@ -1088,6 +1100,7 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
             "delay_min_seconds": item.delay_min_seconds,
             "delay_max_seconds": item.delay_max_seconds,
             "memory_summary": item.memory_summary,
+            "follow_up_at": item.follow_up_at.isoformat() if item.follow_up_at else None,
             "chat_style": item.chat_style or "global",
             "updated_at": item.updated_at.isoformat() if item.updated_at else "",
         }
