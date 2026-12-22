@@ -41,7 +41,7 @@ This is an expanded starter, not a fully production-certified platform. Schedule
 ## Production readiness notes
 The existing SQLite database is retained; new feature tables are created automatically on startup. Back up `data/just_entertainment.db` before deploying. Configure a strong `SECRET_KEY`, an admin password of at least 12 characters, Meta app secret, webhook verify token, Instagram access token/account ID and (optionally) an AI API key through the host's secret manager. `/health` is a liveness check and `/ready` reports production configuration readiness.
 
-This project does not automate Meta App Review or grant permissions. Exact permissions and webhook fields depend on the Instagram account type, Meta app mode, product setup and review status. Meta messaging windows and applicable platform policies still apply. The media studio can only analyze attachments actually delivered by supported webhook events. Public account scraping, carousel/story publishing and guaranteed always-on hosting are not included. The publishing worker only runs while this service is online; a sleeping free host may miss schedules.
+This project does not automate Meta App Review or grant permissions. Exact permissions and webhook fields depend on the Instagram account type, Meta app mode, product setup and review status. Meta messaging windows and applicable platform policies still apply. The media studio can only analyze attachments actually delivered by supported webhook events. Public account scraping and guaranteed always-on hosting are not included. Carousel and Story publishing are included; carousels support up to 10 image/video items and Story publishing is restricted to eligible Instagram Business accounts. The publishing worker only runs while this service is online; a sleeping free host may miss schedules.
 
 
 ## Continuous integration
@@ -55,8 +55,12 @@ CI source tree verification step checks that application files are included in t
 
 
 ## Creator tools
-- Schedule image posts and Reels from a publicly reachable HTTPS media URL. The scheduler creates a Meta media container, waits for processing, then calls the publish endpoint.
+- Schedule image posts, Reels, Stories and carousels (2–10 image/video items) from publicly reachable HTTPS media URLs. Stories require an eligible Instagram Business account. The scheduler creates Meta media containers, waits for processing and then calls the publish endpoint.
+- The publishing studio reads Meta's current rolling publishing quota before publishing and refuses a publish when Meta reports no remaining quota. Carousel publishing counts as one published post under Meta's documented quota.
 - View account insights and recent media; inspect comments and reply to them from the admin panel.
 - Use the matching Meta professional-account integration, token type and approved permissions. The default Graph API host is graph.facebook.com and Graph API version is configurable (default v27.0).
-- Content publishing needs the content-publishing permission; comment management and Insights need their corresponding permissions and access level. This repository cannot request or grant Meta permissions.
+- For the current Facebook Login / linked Page integration, request only required permissions: `instagram_basic`, `instagram_content_publish` for content, `instagram_manage_comments` for comments, `instagram_manage_insights` for Insights, `instagram_manage_messages` for DMs, and `pages_manage_metadata` / `pages_read_engagement` where required by the subscribed Page/webhook flow. Meta may also require `ads_management` and `business_management` for the specific setup. Access level and App Review depend on whether app users are app/business roles or external users. This repository cannot request or grant Meta permissions.
 - Meta must be able to fetch media URLs without login or private-network access. Keep the source URL available until publishing completes.
+
+
+The publishing implementation currently uses simple public-URL media fetching, so media must be reachable without authentication and remain available until Meta finishes processing. Carousel parent requests use the child-container IDs in Meta's documented comma-separated format. Story publishing is not supported for Creator accounts under the current guide.
