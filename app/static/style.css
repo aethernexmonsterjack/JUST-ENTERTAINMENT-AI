@@ -241,3 +241,22 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .generated-image-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
 .generated-image-actions button{font-size:10px;padding:6px 8px}
 @media(max-width:760px){.image-generation-controls{grid-template-columns:1fr 1fr}}
+
+
+/* Safepay billing console */
+.billing-ready,.billing-state{display:inline-flex;align-items:center;padding:7px 10px;border-radius:999px;background:#302440;border:1px solid #ffffff20;font-size:11px}
+.billing-state.is-ready{color:#86efac;background:rgba(34,197,94,.10);border-color:rgba(34,197,94,.35)}
+.billing-state.is-incomplete{color:#fcd38d;background:rgba(245,158,11,.10);border-color:rgba(245,158,11,.35)}
+.billing-meta{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 13px}
+.billing-meta span{font-size:11px;color:#cbb9dc;background:#120e1a;border:1px solid #ffffff18;padding:7px 9px;border-radius:8px}
+.billing-configuration{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.billing-config-row{display:flex;align-items:center;gap:7px;background:#120e1a;border:1px solid #ffffff16;border-radius:8px;padding:9px;font-size:11px}
+.billing-config-row small{margin-left:auto;white-space:nowrap}
+.billing-checkout-form{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:end;margin:12px 0}
+.billing-checkout-form label{display:grid;gap:6px;font-size:11px;color:#cdb6e5}
+.billing-checkout-form button{font-size:12px}
+.billing-latest{margin-top:12px}
+.billing-subscription-card{display:grid;gap:5px;padding:12px;background:#120e1a;border:1px solid #ffffff1b;border-radius:10px}
+.billing-subscription-card p{margin:2px 0 5px;font-size:13px}
+.billing-subscription-card small{font-size:10px;overflow-wrap:anywhere}
+@media(max-width:760px){.billing-configuration{grid-template-columns:1fr 1fr}.billing-checkout-form{grid-template-columns:1fr}.billing-checkout-form button{width:100%}}

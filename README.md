@@ -200,3 +200,16 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Set AI_IMAGE_MODEL to a model supported by the configured provider (default: `gpt-image-2.6-flare`). This local-storage flow requires base64 image output; hosted-URL-only provider responses are not accepted.
 - Set PUBLIC_BASE_URL to the app's public HTTPS origin and use persistent storage. Without a public HTTPS origin, previews work in the dashboard but Meta cannot fetch the images for publishing.
 - Image generation may incur provider usage charges. It creates new artwork; it does not yet edit uploaded reference images.
+
+
+## Safepay recurring billing (Pakistan-friendly gateway)
+- The owner-only Billing & Subscriptions panel creates hosted Safepay subscription checkout sessions. The buyer is redirected to Safepay; the email entered in the panel is saved locally as the merchant's customer reference.
+- First create an active recurring plan in the Safepay Sandbox or Live Dashboard → Subscriptions → Plans. Put its `plan_...` token in `SAFEPAY_PLAN_ID`; plan pricing/currency/interval are managed in Safepay, not sent by this application at checkout.
+- Configure `SAFEPAY_HOST`, `SAFEPAY_CHECKOUT_HOST`, `SAFEPAY_ENV`, `SAFEPAY_SECRET_KEY`, `SAFEPAY_WEBHOOK_SECRET`, `SAFEPAY_PLAN_ID` and a public HTTPS `PUBLIC_BASE_URL`. Optional `SAFEPAY_SUCCESS_URL` / `SAFEPAY_CANCEL_URL` values override the dashboard return paths.
+- Sandbox defaults: `https://sandbox.api.getsafepay.com` for API and checkout, `SAFEPAY_ENV=sandbox`. Live: `SAFEPAY_HOST=https://api.getsafepay.com`, `SAFEPAY_CHECKOUT_HOST=https://getsafepay.com`, `SAFEPAY_ENV=production`. Live merchant and webhook secrets differ from sandbox; never mix them.
+- Register `https://YOUR-HOST/webhooks/safepay` in Safepay Dashboard → Developers → Endpoints. Subscribe to `subscription.created`, `subscription.payment.succeeded`, `subscription.payment.failed`, and the cancellation event name offered by your dashboard (`subscription.canceled` or `subscription.cancelled`). The handler also records paused, resumed and ended events.
+- The webhook verifies `X-SFPY-SIGNATURE` over the exact raw request body using HMAC-SHA256, persists each event before returning HTTP 200, deduplicates provider event IDs, and processes status changes after acknowledgement. Only `subscription.payment.succeeded` activates a subscription; browser redirects and standalone `payment.succeeded` events never activate recurring billing.
+- Failed background webhook processing is recorded with its error and can be retried by an Owner from the authenticated retry endpoint. Keep the database persistent and monitor failed webhook counts in Billing.
+- The app caches Safepay auth tokens in-process for about one hour. For multi-instance deployments, move token caching to Redis as recommended by Safepay. Use one app instance until token caching is shared.
+- This adds subscription checkout and status records; it does not yet impose a feature paywall or create separate public customer accounts. Subscription status is recorded for the owner to integrate with a commercial access model. Cancellation is handled from Safepay's merchant/customer subscription management; signed webhook events update local status.
+

@@ -919,3 +919,180 @@ def test_image_generation_saves_image_and_returns_preview(monkeypatch, tmp_path)
         gallery = authenticated.get("/api/ai/images")
         assert gallery.status_code == 200
         assert gallery.json()[0]["preview_url"] == result["images"][0]["preview_url"]
+
+
+
+def test_safepay_billing_endpoints_require_owner():
+    assert client.get("/api/billing/status").status_code == 401
+    assert client.post("/api/billing/checkout", json={"email": "customer@example.com"}).status_code == 401
+    assert client.post("/api/billing/webhooks/event-1/retry").status_code == 401
+
+
+def test_safepay_checkout_creates_pending_reference_and_checkout_url(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from app.config import settings
+    import app.main as main_module
+    from app.db import SessionLocal
+    from app.models import BillingSubscription
+
+    captured = {}
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {"data": "sandbox-auth-token"}
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["headers"] = kwargs.get("headers", {})
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "safepay_secret_key", "sandbox-secret")
+    monkeypatch.setattr(settings, "safepay_webhook_secret", "sandbox-webhook-secret")
+    monkeypatch.setattr(settings, "safepay_plan_id", "plan_sandbox_test")
+    monkeypatch.setattr(settings, "safepay_environment", "sandbox")
+    monkeypatch.setattr(settings, "safepay_host", "https://sandbox.api.getsafepay.com")
+    monkeypatch.setattr(settings, "safepay_checkout_host", "https://sandbox.api.getsafepay.com")
+    monkeypatch.setattr(settings, "safepay_success_url", "")
+    monkeypatch.setattr(settings, "safepay_cancel_url", "")
+    monkeypatch.setattr(settings, "public_base_url", "https://app.example.com")
+    monkeypatch.setattr(main_module, "_SAFEPAY_AUTH_TOKEN", "")
+    monkeypatch.setattr(main_module, "_SAFEPAY_AUTH_TOKEN_EXPIRES_AT", 0.0)
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", FakeClient)
+
+    response = _owner_client().post("/api/billing/checkout", json={"email": "Buyer@Example.com"})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    parsed = urlparse(result["checkout_url"])
+    query = parse_qs(parsed.query)
+    assert parsed.path == "/checkout/auth/login"
+    assert query["plan_id"] == ["plan_sandbox_test"]
+    assert query["auth_token"] == ["sandbox-auth-token"]
+    assert query["env"] == ["sandbox"]
+    assert query["reference"] == [result["reference"]]
+    assert captured["url"].endswith("/client/passport/v1/token")
+    assert captured["headers"]["X-SFPY-MERCHANT-SECRET"] == "sandbox-secret"
+
+    with SessionLocal() as db:
+        item = db.get(BillingSubscription, result["reference"])
+        assert item is not None
+        assert item.status == "pending"
+        assert item.email == "buyer@example.com"
+        assert item.plan_id == "plan_sandbox_test"
+
+
+def test_safepay_checkout_fails_closed_without_merchant_configuration(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "safepay_secret_key", "")
+    monkeypatch.setattr(settings, "safepay_plan_id", "")
+    response = _owner_client().post("/api/billing/checkout", json={"email": "customer@example.com"})
+    assert response.status_code == 503
+
+
+def test_safepay_webhook_hmac_deduplication_and_subscription_activation(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import BillingSubscription, SafepayWebhookEvent
+
+    secret = "test-safepay-webhook-secret"
+    reference = "sub_local_webhook_test"
+    monkeypatch.setattr(settings, "safepay_webhook_secret", secret)
+    with SessionLocal() as db:
+        db.add(BillingSubscription(
+            reference=reference,
+            plan_id="plan_test",
+            email="customer@example.com",
+            status="pending",
+        ))
+        db.commit()
+
+    def send(event):
+        raw = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+        return client.post("/webhooks/safepay", content=raw, headers={
+            "Content-Type": "application/json",
+            "X-SFPY-SIGNATURE": signature,
+        })
+
+    created = {
+        "token": "evt_safepay_created_001",
+        "version": "2.0.0",
+        "type": "subscription.created",
+        "data": {
+            "reference": reference,
+            "id": "sub_provider_001",
+            "plan_id": "plan_test",
+            "customer_email": "customer@example.com",
+            "amount": 2500,
+            "currency": "PKR",
+        },
+    }
+    response = send(created)
+    assert response.status_code == 200
+    with SessionLocal() as db:
+        item = db.get(BillingSubscription, reference)
+        assert item.status == "pending"
+        assert item.safepay_subscription_id == "sub_provider_001"
+
+    succeeded = {
+        "token": "evt_safepay_paid_001",
+        "version": "2.0.0",
+        "type": "subscription.payment.succeeded",
+        "data": {
+            "reference": reference,
+            "subscription_id": "sub_provider_001",
+            "transaction_id": "txn_safepay_001",
+            "currency": "PKR",
+            "amount": 2500,
+        },
+    }
+    response = send(succeeded)
+    assert response.status_code == 200
+    duplicate = send(succeeded)
+    assert duplicate.status_code == 200
+    with SessionLocal() as db:
+        item = db.get(BillingSubscription, reference)
+        assert item.status == "active"
+        assert item.last_transaction_id == "txn_safepay_001"
+        assert item.activated_at is not None
+        events = db.query(SafepayWebhookEvent).filter(
+            SafepayWebhookEvent.event_id.in_(["evt_safepay_created_001", "evt_safepay_paid_001"])
+        ).all()
+        assert len(events) == 2
+        assert all(event.processed_at is not None for event in events)
+
+
+def test_safepay_webhook_rejects_invalid_signatures_and_ignores_one_time_payment(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import BillingSubscription
+
+    secret = "test-webhook-secret"
+    reference = "sub_payment_only_test"
+    monkeypatch.setattr(settings, "safepay_webhook_secret", secret)
+    with SessionLocal() as db:
+        db.add(BillingSubscription(reference=reference, plan_id="plan_test", status="pending"))
+        db.commit()
+
+    event = {
+        "token": "evt_standalone_payment",
+        "type": "payment.succeeded",
+        "data": {"reference": reference, "transaction_id": "txn_not_subscription"},
+    }
+    raw = json.dumps(event, separators=(",", ":")).encode()
+    bad = client.post("/webhooks/safepay", content=raw, headers={"X-SFPY-SIGNATURE": "0" * 64})
+    assert bad.status_code == 401
+
+    signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    good = client.post("/webhooks/safepay", content=raw, headers={"X-SFPY-SIGNATURE": signature})
+    assert good.status_code == 200
+    with SessionLocal() as db:
+        item = db.get(BillingSubscription, reference)
+        assert item.status == "pending"

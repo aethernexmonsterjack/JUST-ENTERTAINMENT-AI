@@ -33,6 +33,29 @@
   <div id="admin-user-list" class="management-list"><p class="muted">Loading admin accounts…</p></div>
 </section>
 
+
+<section class="billing-console" id="billing-console" hidden>
+  <div class="section-heading">
+    <div><h2>Billing & Subscriptions · Safepay</h2><p class="muted">Recurring plans use Safepay hosted checkout. Payment status changes only after a verified provider webhook.</p></div>
+    <span id="billing-ready" class="billing-state">Checking setup…</span>
+  </div>
+  <div class="billing-meta">
+    <span id="billing-environment">Environment: —</span>
+    <span id="billing-webhook-events">Webhook events: —</span>
+    <span id="billing-webhook-failures">Failed events: —</span>
+  </div>
+  <div id="billing-configuration" class="billing-configuration"></div>
+  <p class="mono muted" id="billing-webhook-url"></p>
+  <p id="billing-result" class="muted" role="status"></p>
+  <form id="billing-checkout-form" class="billing-checkout-form">
+    <label>Customer email<input id="billing-customer-email" type="email" maxlength="254" placeholder="customer@example.com" required></label>
+    <button id="billing-start-checkout" type="submit">Open Safepay subscription checkout</button>
+    <button id="billing-refresh" class="secondary" type="button">Refresh billing status</button>
+  </form>
+  <div id="billing-latest-subscription" class="billing-latest"><p class="muted">No subscription record loaded.</p></div>
+  <p class="muted">Create a recurring plan in the Safepay Dashboard first, then add its Plan ID to SAFEPAY_PLAN_ID. Never treat the return redirect as proof of payment; the signed webhook is authoritative.</p>
+</section>
+
 <section class="setup">
   <div class="section-heading"><div><h2>Connection & setup checklist</h2><p class="muted">Status only — add credentials in your hosting environment, never here.</p></div><button id="copy-webhook" class="secondary">Copy webhook URL</button></div>
   <div id="setup-items" class="checklist"><p class="muted">Checking configuration…</p></div>

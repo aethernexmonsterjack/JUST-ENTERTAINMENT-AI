@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     media_upload_dir: str = "./data/uploads"
     public_base_url: str = ""
     media_retention_days: int = 30
+    safepay_host: str = "https://sandbox.api.getsafepay.com"
+    safepay_checkout_host: str = "https://sandbox.api.getsafepay.com"
+    safepay_environment: str = "sandbox"
+    safepay_secret_key: str = ""
+    safepay_webhook_secret: str = ""
+    safepay_plan_id: str = ""
+    safepay_success_url: str = ""
+    safepay_cancel_url: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

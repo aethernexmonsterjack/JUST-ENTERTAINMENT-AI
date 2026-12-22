@@ -14,15 +14,16 @@ import mimetypes
 import httpx
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from typing import Literal
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import answer
@@ -46,6 +47,7 @@ from app.meta_api import (
 from app.scheduler import scheduler_loop
 from app.models import (
     AdminUser,
+    BillingSubscription,
     AuditEvent,
     Contact,
     FAQEntry,
@@ -55,6 +57,7 @@ from app.models import (
     QuickReply,
     Setting,
     ScheduledPost,
+    SafepayWebhookEvent,
 )
 
 logger = logging.getLogger(__name__)
@@ -150,6 +153,10 @@ class AdminUserUpdatePayload(BaseModel):
     role: Literal["admin", "operator", "viewer"] | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=12, max_length=128)
+
+
+class SafepayCheckoutPayload(BaseModel):
+    email: str = Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 class ImageGenerationPayload(BaseModel):
@@ -673,8 +680,13 @@ def setup_checklist(req: Request):
             {"key": "ai_key", "label": "AI provider API key", "configured": bool(settings.ai_api_key)},
             {"key": "api_host", "label": "Meta Graph API host (" + settings.meta_api_host + ")", "configured": settings.meta_api_host in {"graph.facebook.com", "graph.instagram.com"}},
             {"key": "admin_password", "label": "Non-default admin password", "configured": settings.admin_password != "change-this-password"},
+            {"key": "safepay_secret", "label": "Safepay merchant secret", "configured": bool(settings.safepay_secret_key)},
+            {"key": "safepay_webhook", "label": "Safepay webhook signing secret", "configured": bool(settings.safepay_webhook_secret)},
+            {"key": "safepay_plan", "label": "Safepay recurring plan ID", "configured": bool(settings.safepay_plan_id)},
+            {"key": "billing_public_url", "label": "Public HTTPS URL for billing callbacks", "configured": bool(settings.public_base_url and is_public_https_url(settings.public_base_url))},
         ],
         "webhook_url": str(req.base_url).rstrip("/") + "/webhooks/instagram",
+        "safepay_webhook_url": (settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")) + "/webhooks/safepay",
         "graph_version": settings.meta_graph_version,
         "api_host": settings.meta_api_host,
         "permissions_note": "Facebook Login integration: instagram_basic, instagram_manage_messages, pages_manage_metadata, pages_read_engagement; add instagram_content_publish for publishing, instagram_manage_comments for comments and instagram_manage_insights for insights. Permissions and access level must be approved by Meta. This app cannot grant permissions itself.",
@@ -1664,6 +1676,296 @@ def delete_generated_image(asset_id: int, req: Request, db: Session = Depends(ge
     db.commit()
     audit(db, "ai_image_deleted", str(asset_id))
     return {"ok": True}
+
+
+
+_SAFEPAY_AUTH_TOKEN = ""
+_SAFEPAY_AUTH_TOKEN_EXPIRES_AT = 0.0
+
+
+def safepay_origin_is_valid(value: str) -> bool:
+    try:
+        parsed = urlsplit((value or "").strip())
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (
+            parsed.scheme == "https"
+            and (host == "getsafepay.com" or host.endswith(".getsafepay.com"))
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
+    except ValueError:
+        return False
+
+
+def safepay_configuration():
+    return {
+        "secret_key": bool(settings.safepay_secret_key),
+        "webhook_secret": bool(settings.safepay_webhook_secret),
+        "plan_id": bool(settings.safepay_plan_id),
+        "success_url": bool(settings.safepay_success_url or settings.public_base_url),
+        "cancel_url": bool(settings.safepay_cancel_url or settings.public_base_url),
+        "host": bool(
+            safepay_origin_is_valid(settings.safepay_host)
+            and safepay_origin_is_valid(settings.safepay_checkout_host)
+        ),
+    }
+
+
+def safepay_ready() -> bool:
+    return all(safepay_configuration().values()) and settings.safepay_environment in {"sandbox", "production"}
+
+
+async def safepay_auth_token() -> str:
+    global _SAFEPAY_AUTH_TOKEN, _SAFEPAY_AUTH_TOKEN_EXPIRES_AT
+    now = time.time()
+    if _SAFEPAY_AUTH_TOKEN and now < _SAFEPAY_AUTH_TOKEN_EXPIRES_AT - 300:
+        return _SAFEPAY_AUTH_TOKEN
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(25, connect=8)) as client:
+        response = await client.post(
+            settings.safepay_host.rstrip("/") + "/client/passport/v1/token",
+            json={},
+            headers={"X-SFPY-MERCHANT-SECRET": settings.safepay_secret_key},
+        )
+        response.raise_for_status()
+        token = response.json().get("data")
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("Safepay did not return an authentication token.")
+    _SAFEPAY_AUTH_TOKEN = token.strip()
+    _SAFEPAY_AUTH_TOKEN_EXPIRES_AT = now + 3600
+    return _SAFEPAY_AUTH_TOKEN
+
+
+def process_safepay_webhook_event(event_id: str):
+    """Process a persisted, verified Safepay event after the HTTP 200 acknowledgement."""
+    with Session(engine) as db:
+        stored = db.get(SafepayWebhookEvent, event_id)
+        if not stored or stored.processed_at:
+            return
+        stored.attempts = int(stored.attempts or 0) + 1
+        stored.last_error = ""
+        db.commit()
+        payload = json.loads(stored.payload)
+
+    try:
+        event_type = str(payload.get("type") or "")
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        reference = str(data.get("reference") or "")
+        with Session(engine) as db:
+            stored = db.get(SafepayWebhookEvent, event_id)
+            if not stored or stored.processed_at:
+                return
+            subscription = db.get(BillingSubscription, reference) if reference else None
+
+            if subscription:
+                provider_id = data.get("subscription_id") or data.get("sub_id") or data.get("id") or ""
+                if provider_id:
+                    subscription.safepay_subscription_id = str(provider_id)[:160]
+                if data.get("plan_id"):
+                    subscription.plan_id = str(data["plan_id"])[:160]
+                if data.get("customer_email"):
+                    subscription.email = str(data["customer_email"])[:254]
+                if data.get("currency") in {"PKR", "USD"}:
+                    subscription.currency = str(data["currency"])
+                if isinstance(data.get("amount"), (int, float)):
+                    subscription.amount = int(data["amount"])
+                subscription.last_event_id = event_id[:160]
+
+                if event_type == "subscription.created":
+                    if subscription.status not in {"active", "cancelled", "ended"}:
+                        subscription.status = "pending"
+                elif event_type == "subscription.payment.succeeded":
+                    subscription.status = "active"
+                    subscription.last_transaction_id = str(data.get("transaction_id") or "")[:160]
+                    subscription.activated_at = datetime.now(timezone.utc)
+                elif event_type == "subscription.payment.failed":
+                    subscription.status = "payment_failed"
+                elif event_type in {"subscription.cancelled", "subscription.canceled"}:
+                    subscription.status = "cancelled"
+                    subscription.cancelled_at = datetime.now(timezone.utc)
+                elif event_type == "subscription.paused":
+                    subscription.status = "paused"
+                elif event_type == "subscription.resumed":
+                    subscription.status = "active"
+                elif event_type == "subscription.ended":
+                    subscription.status = "ended"
+                subscription.updated_at = datetime.now(timezone.utc)
+            elif event_type.startswith("subscription."):
+                logger.warning("Safepay subscription event %s has no local reference match", event_id)
+
+            # A standalone payment.succeeded event has no subscription correlation
+            # and is deliberately not an activation signal for recurring billing.
+            stored.processed_at = datetime.now(timezone.utc)
+            stored.last_error = ""
+            db.commit()
+    except Exception as exc:
+        logger.exception("Safepay webhook processing failed for event %s", event_id)
+        with Session(engine) as db:
+            stored = db.get(SafepayWebhookEvent, event_id)
+            if stored and not stored.processed_at:
+                stored.last_error = (exc.__class__.__name__ + ": " + str(exc))[:1000]
+                db.commit()
+
+
+def serialize_billing_subscription(item: BillingSubscription):
+    return {
+        "reference": item.reference,
+        "plan_id": item.plan_id,
+        "email": item.email,
+        "status": item.status,
+        "currency": item.currency,
+        "amount": item.amount,
+        "safepay_subscription_id": item.safepay_subscription_id,
+        "last_transaction_id": item.last_transaction_id,
+        "created_at": item.created_at.isoformat() if item.created_at else "",
+        "updated_at": item.updated_at.isoformat() if item.updated_at else "",
+        "activated_at": item.activated_at.isoformat() if item.activated_at else None,
+        "cancelled_at": item.cancelled_at.isoformat() if item.cancelled_at else None,
+    }
+
+
+@app.get("/api/billing/status")
+def billing_status(req: Request, db: Session = Depends(get_db)):
+    owner_admin(req)
+    latest = db.scalar(
+        select(BillingSubscription).order_by(BillingSubscription.created_at.desc()).limit(1)
+    )
+    return {
+        "provider": "Safepay",
+        "environment": settings.safepay_environment,
+        "configured": safepay_ready(),
+        "configuration": safepay_configuration(),
+        "plan_id": settings.safepay_plan_id,
+        "webhook_url": (settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")) + "/webhooks/safepay",
+        "latest_subscription": serialize_billing_subscription(latest) if latest else None,
+        "webhook_events": int(db.scalar(select(func.count(SafepayWebhookEvent.event_id))) or 0),
+        "failed_webhooks": int(db.scalar(
+            select(func.count(SafepayWebhookEvent.event_id)).where(SafepayWebhookEvent.last_error != "")
+        ) or 0),
+    }
+
+
+@app.post("/api/billing/checkout")
+async def create_billing_checkout(
+    payload: SafepayCheckoutPayload,
+    req: Request,
+    db: Session = Depends(get_db),
+):
+    owner_admin(req)
+    protect_browser(req)
+    if not settings.safepay_secret_key or not settings.safepay_plan_id:
+        raise HTTPException(status_code=503, detail="Configure SAFEPAY_SECRET_KEY and SAFEPAY_PLAN_ID first.")
+    if settings.safepay_environment not in {"sandbox", "production"}:
+        raise HTTPException(status_code=503, detail="SAFEPAY_ENV must be sandbox or production.")
+
+    origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
+    redirect_url = settings.safepay_success_url.strip() or (origin + "/admin?billing=return")
+    cancel_url = settings.safepay_cancel_url.strip() or (origin + "/admin?billing=cancel")
+    if not is_public_https_url(origin) or not is_public_https_url(redirect_url) or not is_public_https_url(cancel_url):
+        raise HTTPException(status_code=503, detail="Billing checkout requires a public HTTPS origin and HTTPS success/cancel URLs.")
+
+    reference = "sub_" + uuid.uuid4().hex
+    item = BillingSubscription(
+        reference=reference,
+        plan_id=settings.safepay_plan_id,
+        email=payload.email.strip().lower(),
+        status="pending",
+        currency="PKR",
+    )
+    db.add(item)
+    db.commit()
+
+    try:
+        token = await safepay_auth_token()
+        query = urlencode({
+            "plan_id": settings.safepay_plan_id,
+            "auth_token": token,
+            "env": settings.safepay_environment,
+            "redirect_url": redirect_url,
+            "cancel_url": cancel_url,
+            "reference": reference,
+        })
+        checkout_url = settings.safepay_checkout_host.rstrip("/") + "/checkout/auth/login?" + query
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        item.status = "checkout_error"
+        item.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        logger.warning("Safepay checkout setup failed: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=502, detail="Safepay could not create a checkout session. Check your merchant key and environment.")
+
+    audit(db, "billing_checkout_created", reference)
+    return {
+        "reference": reference,
+        "checkout_url": checkout_url,
+        "status": item.status,
+        "note": "A redirect is not payment confirmation. Subscription access is only activated after subscription.payment.succeeded is verified.",
+    }
+
+
+@app.post("/api/billing/webhooks/{event_id}/retry")
+def retry_safepay_webhook(event_id: str, req: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    owner_admin(req)
+    stored = db.get(SafepayWebhookEvent, event_id)
+    if not stored:
+        raise HTTPException(status_code=404, detail="Webhook event not found.")
+    if stored.processed_at:
+        return {"ok": True, "status": "already_processed"}
+    background_tasks.add_task(process_safepay_webhook_event, event_id)
+    return {"ok": True, "status": "retry_queued"}
+
+
+@app.post("/webhooks/safepay")
+async def safepay_webhook(
+    req: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    if not settings.safepay_webhook_secret:
+        raise HTTPException(status_code=503, detail="SAFEPAY_WEBHOOK_SECRET is not configured.")
+    raw = await req.body()
+    supplied = req.headers.get("x-sfpy-signature", "").strip().lower()
+    if supplied.startswith("sha256="):
+        supplied = supplied[7:]
+    if not re.fullmatch(r"[0-9a-f]{64}", supplied):
+        raise HTTPException(status_code=401, detail="Invalid Safepay webhook signature.")
+    expected = hmac.new(
+        settings.safepay_webhook_secret.encode("utf-8"), raw, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(expected, supplied):
+        raise HTTPException(status_code=401, detail="Invalid Safepay webhook signature.")
+
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid Safepay webhook JSON.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid Safepay webhook payload.")
+    event_id = str(payload.get("id") or payload.get("token") or "")
+    event_type = str(payload.get("type") or "")
+    if not event_id or len(event_id) > 160 or not event_type or len(event_type) > 100:
+        raise HTTPException(status_code=400, detail="Safepay webhook is missing its event id or type.")
+
+    existing = db.get(SafepayWebhookEvent, event_id)
+    if existing:
+        if not existing.processed_at:
+            background_tasks.add_task(process_safepay_webhook_event, event_id)
+        return {"status": "duplicate_acknowledged"}
+
+    db.add(SafepayWebhookEvent(
+        event_id=event_id,
+        event_type=event_type,
+        payload=raw.decode("utf-8"),
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        background_tasks.add_task(process_safepay_webhook_event, event_id)
+        return {"status": "duplicate_acknowledged"}
+
+    background_tasks.add_task(process_safepay_webhook_event, event_id)
+    return {"status": "accepted"}
 
 
 @app.post("/api/ai/creator-assistant")

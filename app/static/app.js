@@ -52,7 +52,7 @@ async function load(){
     renderControlStatus(data);
     const messages=await api('/api/messages');
     $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
-    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle(),loadFollowUps(),loadAdminConsole(),loadGeneratedImages()]);
+    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle(),loadFollowUps(),loadAdminConsole(),loadGeneratedImages(),loadSafepayBilling()]);
   }catch(error){console.error(error)}
 }
 
@@ -95,6 +95,60 @@ $('admin-user-form').onsubmit=async event=>{
   }catch(error){showError(error)}
   finally{button.disabled=false}
 };
+
+
+async function loadSafepayBilling(){
+  const panel=$('billing-console');
+  if(!panel)return;
+  try{
+    const status=await api('/api/billing/status');
+    panel.hidden=false;
+    $('billing-ready').textContent=status.configured?'Checkout ready':'Setup required';
+    $('billing-ready').classList.toggle('is-ready',status.configured);
+    $('billing-ready').classList.toggle('is-incomplete',!status.configured);
+    $('billing-environment').textContent='Environment: '+String(status.environment||'unknown').toUpperCase();
+    $('billing-webhook-events').textContent='Webhook events: '+status.webhook_events;
+    $('billing-webhook-failures').textContent='Failed events: '+status.failed_webhooks;
+    $('billing-webhook-url').textContent='Safepay webhook URL: '+status.webhook_url;
+    const labels={
+      secret_key:'Merchant secret',
+      webhook_secret:'Webhook signing secret',
+      plan_id:'Recurring plan ID',
+      success_url:'Success callback URL',
+      cancel_url:'Cancel callback URL',
+      host:'Safepay HTTPS hosts'
+    };
+    $('billing-configuration').innerHTML=Object.entries(status.configuration).map(([key,ready])=>'<div class="billing-config-row"><span class="'+(ready?'ok':'missing')+'">'+(ready?'✓':'!')+'</span><span>'+safe(labels[key]||key)+'</span><small>'+(ready?'Configured':'Missing')+'</small></div>').join('');
+    const latest=status.latest_subscription;
+    $('billing-latest-subscription').innerHTML=latest
+      ?'<article class="billing-subscription-card"><strong>Latest subscription · '+safe(String(latest.status).toUpperCase())+'</strong><p>'+safe(latest.email)+' · '+safe(latest.currency)+' '+safe((Number(latest.amount||0)/100).toFixed(2))+'</p><small>Reference: '+safe(latest.reference)+'</small><small>Safepay subscription: '+safe(latest.safepay_subscription_id||'Awaiting subscription.created')+'</small><small>Transaction: '+safe(latest.last_transaction_id||'Awaiting successful charge')+'</small><small>Updated: '+safe(time(latest.updated_at))+'</small></article>'
+      :'<p class="muted">No subscription checkout has been created yet.</p>';
+    if(!status.configured){
+      $('billing-result').textContent='Checkout disabled until merchant key, webhook secret, plan ID and HTTPS callback URLs are configured.';
+    }
+  }catch(error){
+    panel.hidden=true;
+    console.warn('Billing panel unavailable',error);
+  }
+}
+$('billing-checkout-form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=$('billing-start-checkout');
+  button.disabled=true;button.textContent='Preparing secure checkout…';
+  try{
+    const result=await api('/api/billing/checkout',{method:'POST',body:JSON.stringify({
+      email:$('billing-customer-email').value.trim()
+    })});
+    $('billing-result').textContent='Checkout created for '+result.reference+'. You will be redirected to Safepay; final status will arrive by webhook.';
+    window.location.assign(result.checkout_url);
+  }catch(error){
+    $('billing-result').textContent=error.message;
+    await loadSafepayBilling();
+  }finally{
+    button.disabled=false;button.textContent='Open Safepay subscription checkout';
+  }
+};
+$('billing-refresh').onclick=()=>loadSafepayBilling().catch(showError);
 
 async function loadSetup(){
   const data=await api('/api/setup/checklist');
@@ -916,6 +970,10 @@ $('sticker-url-send').onclick=async()=>{
 };
 $('reply-text').addEventListener('input',()=>{showLocalTyping();scheduleRemoteTyping()});
 
+const billingReturn=new URLSearchParams(window.location.search).get('billing');
+if(billingReturn==='return')$('billing-result').textContent='Checkout flow returned. Refresh status after Safepay webhook confirmation; the redirect alone does not activate a subscription.';
+if(billingReturn==='cancel')$('billing-result').textContent='Checkout was cancelled or closed. No subscription was activated by this redirect.';
 load();
 setInterval(()=>{loadThreads().catch(console.error);if(activeUser)loadThread().catch(console.error)},5000);
+setInterval(()=>loadSafepayBilling().catch(console.error),60000);
 setInterval(()=>loadFollowUps().catch(console.error),30000);
