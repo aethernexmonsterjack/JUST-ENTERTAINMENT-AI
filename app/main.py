@@ -88,6 +88,8 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_max_seconds INTEGER NOT NULL DEFAULT 12")
     if 'memory_summary' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN memory_summary TEXT NOT NULL DEFAULT ''")
+    if 'last_read_message_id' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN last_read_message_id INTEGER NOT NULL DEFAULT 0")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
@@ -116,6 +118,11 @@ class ReactionPayload(BaseModel):
 class MessageFlagsPayload(BaseModel):
     pinned: bool | None = None
     saved: bool | None = None
+
+
+class ForwardPayload(BaseModel):
+    recipient_id: str = Field(min_length=1, max_length=160)
+    note: str = Field(default="", max_length=500)
 
 
 class TypingPayload(BaseModel):
@@ -506,6 +513,7 @@ def threads(req: Request, db: Session = Depends(get_db), limit: int = 100):
             "time": message.created_at.isoformat() if message.created_at else "",
             "blocked": bool(contact.blocked) if contact else False,
             "opted_out": bool(contact.opted_out) if contact else False,
+            "unread_count": int(db.scalar(select(func.count(Message.id)).where(Message.user_id == message.user_id, Message.direction == "in", Message.id > (contact.last_read_message_id if contact else 0))) or 0),
         }
         for message, contact in rows
     ]
@@ -563,6 +571,43 @@ def update_message_flags(user_id: str, message_id: int, payload: MessageFlagsPay
     db.commit()
     audit(db, "message_flags_updated", f"{user_id}:{message_id}:pinned={message.pinned}:saved={message.saved}")
     return {"ok": True, "pinned": bool(message.pinned), "saved": bool(message.saved)}
+
+
+@app.post("/api/conversations/{user_id}/read")
+def mark_conversation_read(user_id: str, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    contact = get_or_create_contact(db, user_id)
+    latest_id = db.scalar(select(func.max(Message.id)).where(Message.user_id == user_id)) or 0
+    contact.last_read_message_id = max(contact.last_read_message_id or 0, latest_id)
+    db.commit()
+    return {"ok": True, "last_read_message_id": contact.last_read_message_id}
+
+
+@app.post("/api/conversations/{user_id}/messages/{message_id}/forward")
+async def forward_conversation_message(user_id: str, message_id: int, payload: ForwardPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    source = db.get(Message, message_id)
+    if not source or source.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    recipient_id = payload.recipient_id.strip()
+    if recipient_id == user_id or recipient_id == "admin-test":
+        raise HTTPException(status_code=422, detail="Choose a different Instagram contact.")
+    recipient = db.get(Contact, recipient_id)
+    if recipient and (recipient.blocked or recipient.opted_out):
+        raise HTTPException(status_code=409, detail="The destination contact is blocked or opted out.")
+    if not settings.meta_access_token or not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
+    forwarded = "↪ Forwarded message:\n" + source.text
+    if payload.note.strip():
+        forwarded = payload.note.strip()[:500] + "\n\n" + forwarded
+    if not await send_text(recipient_id, forwarded[:1500]):
+        raise HTTPException(status_code=502, detail="Meta did not accept the forwarded text. Check permissions and messaging window.")
+    db.add(Message(user_id=recipient_id, direction="out", text=forwarded[:1500]))
+    db.commit()
+    audit(db, "message_forwarded", f"{user_id}:{message_id}->{recipient_id}")
+    return {"ok": True, "recipient_id": recipient_id}
 
 
 @app.post("/api/conversations/{user_id}/typing")
