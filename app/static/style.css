@@ -154,3 +154,10 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .sticker-url-row{display:flex;gap:7px;margin:7px 0}.sticker-url-row input{flex:1;min-width:0}
 .chat-sticker{display:block;width:min(190px,100%);max-height:190px;object-fit:contain;border-radius:10px;margin:4px 0}
 @media(max-width:760px){.sticker-url-row{flex-direction:column}.emoji-grid{grid-template-columns:repeat(7,minmax(0,1fr))}}
+
+
+.voice-recorder{display:grid;gap:8px;padding:10px 12px;margin:8px 0;background:#120e1a;border:1px solid #ffffff18;border-radius:10px}
+.voice-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.voice-actions button{font-size:12px}
+.voice-actions span{font-size:11px}
+.voice-recorder audio{width:100%;max-width:420px}
