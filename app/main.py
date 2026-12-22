@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
@@ -595,7 +595,7 @@ def current_admin_profile(req: Request):
 def change_own_admin_password(
     payload: AdminPasswordChangePayload,
     req: Request,
-    response: __import__('fastapi').Response,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     claims = admin(req, "read")
