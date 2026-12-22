@@ -167,6 +167,13 @@ class AttachmentPayload(BaseModel):
     media_url: str = Field(min_length=12, max_length=2000)
 
 
+class BulkMessageFlagsPayload(BaseModel):
+    model_config = {"extra": "forbid"}
+    message_ids: list[int] = Field(min_length=1, max_length=100)
+    pinned: bool | None = None
+    saved: bool | None = None
+
+
 class BulkContactActionPayload(BaseModel):
     user_ids: list[str] = Field(min_length=1, max_length=100)
     action: Literal["bot_on", "bot_off", "reactions_on", "reactions_off", "delay_on", "delay_off", "block", "unblock", "opt_out", "allow_messages", "add_tag", "remove_tag"]
@@ -1066,6 +1073,28 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
         }
         for item in items
     ]
+
+
+@app.post("/api/messages/bulk/flags")
+def bulk_message_flags(payload: BulkMessageFlagsPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    if payload.pinned is None and payload.saved is None:
+        raise HTTPException(status_code=422, detail="Provide pinned or saved.")
+    ids = list(dict.fromkeys(payload.message_ids))
+    if any(item <= 0 for item in ids):
+        raise HTTPException(status_code=422, detail="Message IDs must be positive.")
+    messages = db.scalars(select(Message).where(Message.id.in_(ids))).all()
+    found = {item.id for item in messages}
+    missing = sorted(set(ids) - found)
+    if missing:
+        raise HTTPException(status_code=404, detail={"message": "Some messages were not found.", "missing": missing[:20]})
+    for item in messages:
+        if payload.pinned is not None: item.pinned = payload.pinned
+        if payload.saved is not None: item.saved = payload.saved
+    db.commit()
+    audit(db, "bulk_message_flags_updated", json.dumps({"count": len(messages), "message_ids": ids, "pinned": payload.pinned, "saved": payload.saved}))
+    return {"ok": True, "updated": len(messages), "message_ids": ids}
 
 
 @app.post("/api/contacts/bulk")
