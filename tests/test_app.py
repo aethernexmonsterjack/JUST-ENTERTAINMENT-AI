@@ -207,3 +207,28 @@ def test_message_flags_payload_accepts_independent_updates():
         assert False, "unknown message flags must be rejected"
     except ValidationError:
         pass
+
+
+def test_forward_payload_requires_destination_and_bounds_note():
+    from app.main import ForwardPayload
+    from pydantic import ValidationError
+
+    assert ForwardPayload(recipient_id="123").recipient_id == "123"
+    try:
+        ForwardPayload(recipient_id="", note="x")
+        assert False, "empty destination must be rejected"
+    except ValidationError:
+        pass
+    try:
+        ForwardPayload(recipient_id="123", note="x" * 501)
+        assert False, "forward note must be bounded"
+    except ValidationError:
+        pass
+
+
+def test_forward_and_read_endpoints_require_admin():
+    assert client.post(
+        "/api/conversations/source/messages/1/forward",
+        json={"recipient_id": "destination"},
+    ).status_code == 401
+    assert client.post("/api/conversations/source/read").status_code == 401
