@@ -186,3 +186,14 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .thread-select{display:grid;place-items:center;background:#211a2d;border-radius:8px}
 .thread-select input{width:15px;height:15px}
 .thread-entry .thread-item{min-width:0}
+
+
+/* Bulk message selection */
+.bulk-message-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px;margin:8px 0;background:#120e1a;border:1px solid #ffffff18;border-radius:9px;font-size:11px}
+.bulk-message-tools label{display:flex;align-items:center;gap:6px}
+.bulk-message-tools span{color:#d4b2ff;margin-right:auto}
+.bulk-message-tools select{width:auto;min-width:115px;padding:7px;font-size:11px}
+.bulk-message-tools button{padding:7px 10px;font-size:11px}
+.message-select{display:flex;align-items:center;padding:0 3px}
+.message-select input{width:15px;height:15px}
+@media(max-width:760px){.bulk-message-tools{align-items:stretch}.bulk-message-tools>*{flex:1}.bulk-message-tools select{width:100%}}
