@@ -87,7 +87,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','attachment-url','attachment-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   await loadThreads();
 }
@@ -145,6 +145,10 @@ async function loadContact(){
   $('contact-note').value=contact.note||'';
   $('contact-blocked').checked=!!contact.blocked;
   $('contact-optout').checked=!!contact.opted_out;
+  $('contact-delay-enabled').checked=!!contact.delay_enabled;
+  $('contact-delay-min').value=contact.delay_min_seconds??3;
+  $('contact-delay-max').value=contact.delay_max_seconds??12;
+  $('contact-memory').value=contact.memory_summary||'';
 }
 async function loadMedia(){
   if(!activeUser)return;
@@ -416,7 +420,11 @@ $('save-contact').onclick=async()=>{
     tags:$('contact-tags').value,
     note:$('contact-note').value,
     blocked:$('contact-blocked').checked,
-    opted_out:$('contact-optout').checked
+    opted_out:$('contact-optout').checked,
+    delay_enabled:$('contact-delay-enabled').checked,
+    delay_min_seconds:Number($('contact-delay-min').value||0),
+    delay_max_seconds:Number($('contact-delay-max').value||0),
+    memory_summary:$('contact-memory').value
   };
   try{await api('/api/contacts/'+encodeURIComponent(activeUser),{method:'PUT',body:JSON.stringify(payload)});await loadThreads();alert('Contact settings saved')}
   catch(error){showError(error)}
