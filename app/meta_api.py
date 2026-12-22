@@ -81,39 +81,122 @@ async def graph_request(method: str, path: str, *, params=None, data=None):
         raise MetaAPIError(f"Meta request failed: {exc.__class__.__name__}") from exc
 
 
+async def get_publishing_quota():
+    if not settings.instagram_account_id:
+        raise MetaAPIError("INSTAGRAM_ACCOUNT_ID is not configured")
+    result = await graph_request(
+        "GET",
+        f"{settings.instagram_account_id}/content_publishing_limit",
+        params={"fields": "quota_usage,config"},
+    )
+    rows = result.get("data") or []
+    if not rows:
+        raise MetaAPIError("Meta did not return publishing quota information")
+    row = rows[0]
+    usage = int(row.get("quota_usage", 0))
+    config = row.get("config") or {}
+    total = int(config.get("quota_total", 0))
+    duration = int(config.get("quota_duration", 86400))
+    if total < 1:
+        raise MetaAPIError("Meta did not return the publishing quota limit")
+    return {"used": usage, "limit": total, "remaining": max(0, total - usage), "window_seconds": duration}
+
+
+async def _wait_for_container(container_id: str, label: str):
+    for attempt in range(10):
+        if attempt:
+            await asyncio.sleep(15)
+        status = await graph_request(
+            "GET", str(container_id), params={"fields": "status_code"}
+        )
+        state = str(status.get("status_code", "")).upper()
+        if state == "FINISHED":
+            return
+        if state in {"ERROR", "EXPIRED"}:
+            raise MetaAPIError(f"{label} processing ended with status {state}")
+    raise MetaAPIError(f"{label} is still processing at Meta. Try again later.")
+
+
 async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
     kind = media_type.upper()
-    if kind not in {"IMAGE", "REELS"}:
-        raise MetaAPIError("Supported publishing types are IMAGE and REELS")
-    if not is_public_https_url(media_url):
-        raise MetaAPIError("Media URL must be a public HTTPS URL")
+    supported = {"IMAGE", "REELS", "CAROUSEL", "STORY_IMAGE", "STORY_VIDEO"}
+    if kind not in supported:
+        raise MetaAPIError("Unsupported publishing type")
     if not settings.instagram_account_id:
         raise MetaAPIError("INSTAGRAM_ACCOUNT_ID is not configured")
 
-    payload = {"caption": caption[:2200]}
-    if kind == "IMAGE":
-        payload["image_url"] = media_url
-    else:
-        payload.update({"media_type": "REELS", "video_url": media_url, "share_to_feed": True})
+    quota = await get_publishing_quota()
+    if quota["remaining"] < 1:
+        raise MetaAPIError(
+            f"Meta publishing quota reached ({quota['used']}/{quota['limit']} "
+            f"within {quota['window_seconds']} seconds). Wait for the rolling quota to reset."
+        )
 
-    container = await graph_request("POST", f"{settings.instagram_account_id}/media", data=payload)
+    caption = caption[:2200]
+    if kind == "CAROUSEL":
+        import json
+
+        try:
+            items = json.loads(media_url)
+        except (TypeError, ValueError) as exc:
+            raise MetaAPIError("Carousel media list is invalid") from exc
+        if not isinstance(items, list) or not 2 <= len(items) <= 20:
+            raise MetaAPIError("Carousel must contain between 2 and 20 images/videos")
+        child_ids = []
+        for index, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                raise MetaAPIError("Carousel item format is invalid")
+            item_type = str(item.get("media_type", "IMAGE")).upper()
+            item_url = str(item.get("media_url", ""))
+            if item_type not in {"IMAGE", "VIDEO"} or not is_public_https_url(item_url):
+                raise MetaAPIError(f"Carousel item {index} must be an IMAGE or VIDEO with a public HTTPS URL")
+            child_payload = {"is_carousel_item": "true"}
+            if item_type == "IMAGE":
+                child_payload["image_url"] = item_url
+            else:
+                child_payload.update({"media_type": "VIDEO", "video_url": item_url})
+            child = await graph_request(
+                "POST", f"{settings.instagram_account_id}/media", data=child_payload
+            )
+            child_id = child.get("id")
+            if not child_id:
+                raise MetaAPIError(f"Meta did not create carousel item {index}")
+            await _wait_for_container(str(child_id), f"Carousel item {index}")
+            child_ids.append(str(child_id))
+        container = await graph_request(
+            "POST",
+            f"{settings.instagram_account_id}/media",
+            data={
+                "media_type": "CAROUSEL",
+                "children": json.dumps(child_ids),
+                "caption": caption,
+            },
+        )
+    else:
+        if not is_public_https_url(media_url):
+            raise MetaAPIError("Media URL must be a public HTTPS URL")
+        payload = {}
+        if kind == "IMAGE":
+            payload.update({"image_url": media_url, "caption": caption})
+        elif kind == "REELS":
+            payload.update({
+                "media_type": "REELS",
+                "video_url": media_url,
+                "caption": caption,
+                "share_to_feed": "true",
+            })
+        elif kind == "STORY_IMAGE":
+            payload.update({"media_type": "STORIES", "image_url": media_url})
+        elif kind == "STORY_VIDEO":
+            payload.update({"media_type": "STORIES", "video_url": media_url})
+        container = await graph_request(
+            "POST", f"{settings.instagram_account_id}/media", data=payload
+        )
+
     container_id = container.get("id")
     if not container_id:
         raise MetaAPIError("Meta did not return a media container ID")
-
-    # Meta processes video containers asynchronously. Poll at a restrained interval.
-    ready = False
-    for _ in range(10):
-        await asyncio.sleep(15)
-        status = await graph_request("GET", str(container_id), params={"fields": "status_code"})
-        state = str(status.get("status_code", "")).upper()
-        if state == "FINISHED":
-            ready = True
-            break
-        if state in {"ERROR", "EXPIRED"}:
-            raise MetaAPIError(f"Meta media processing ended with status {state}")
-    if not ready:
-        raise MetaAPIError("Media is still processing at Meta. Try scheduling it again later.")
+    await _wait_for_container(str(container_id), kind)
 
     result = await graph_request(
         "POST",
@@ -125,15 +208,16 @@ async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
         raise MetaAPIError("Meta did not return a published media ID")
 
     details = await graph_request(
-        "GET", str(media_id), params={"fields": "id,permalink,media_type,timestamp"}
+        "GET", str(media_id), params={"fields": "id,permalink,media_type,media_product_type,timestamp"}
     )
     return {
         "container_id": str(container_id),
         "media_id": str(media_id),
         "permalink": details.get("permalink", ""),
-        "media_type": details.get("media_type", kind),
+        "media_type": details.get("media_product_type") or details.get("media_type", kind),
         "timestamp": details.get("timestamp", ""),
         "config_issue": result.get("config_issue", ""),
+        "quota_before_publish": quota,
     }
 
 
