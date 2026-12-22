@@ -232,3 +232,16 @@ def test_forward_and_read_endpoints_require_admin():
         json={"recipient_id": "destination"},
     ).status_code == 401
     assert client.post("/api/conversations/source/read").status_code == 401
+
+
+def test_contact_can_override_or_inherit_global_chat_style():
+    from app.main import ContactPayload
+    from pydantic import ValidationError
+
+    assert ContactPayload(chat_style="gojo_vibe").chat_style == "gojo_vibe"
+    assert ContactPayload(chat_style="global").chat_style == "global"
+    try:
+        ContactPayload(chat_style="unknown_persona")
+        assert False, "unsupported contact personality must be rejected"
+    except ValidationError:
+        pass
