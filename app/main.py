@@ -618,7 +618,7 @@ def serialize_scheduled_post(item: ScheduledPost):
         "media_type": item.media_type,
         "media_url": item.media_url,
         "caption": item.caption,
-        "scheduled_for": item.scheduled_for.isoformat() if item.scheduled_for else "",
+        "scheduled_for": item.scheduled_for.replace(tzinfo=timezone.utc).isoformat() if item.scheduled_for else "",
         "status": item.status,
         "container_id": item.container_id,
         "published_media_id": item.published_media_id,
