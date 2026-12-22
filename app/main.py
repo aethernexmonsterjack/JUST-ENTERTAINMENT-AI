@@ -657,8 +657,8 @@ async def ai_creator_assistant(payload: CreatorAssistantPayload, req: Request):
         "content_calendar": "Create a practical 7-day Instagram content calendar with format, topic, hook and suggested CTA for each day.",
     }
     prompt = (
-        "Creator task: " + task_instructions[payload.task] + "\\n"
-        + "Brand brief / topic: " + payload.brief.strip() + "\\n"
+        "Creator task: " + task_instructions[payload.task] + "\n"
+        + "Brand brief / topic: " + payload.brief.strip() + "\n"
         + "Tone: " + payload.tone + ".\\n"
         + "Write original platform-appropriate content. Do not claim guaranteed views, followers or sales. "
         + "Avoid misleading engagement bait. Match the brief's language; if the brief is Roman Urdu, respond in Roman Urdu."
