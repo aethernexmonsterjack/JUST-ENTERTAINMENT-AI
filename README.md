@@ -19,7 +19,7 @@ Single-branch Instagram entertainment bot starter.
 Requires an eligible Instagram professional account and Meta developer app, configured permissions and webhook subscriptions. Set Meta credentials as deployment secrets. Webhook URL: https://YOUR-HOST/webhooks/instagram. Meta approval may be required.
 
 ## Important limits
-This is an expanded starter, not a fully production-certified platform. Scheduled image/Reels publishing, Meta account insights, recent post listing, comment reading and comment replies are implemented, subject to account eligibility, API permissions and review. AI image generation and database-backed multi-admin roles are included. Billing still needs a merchant account, provider credentials and a product-specific integration; guaranteed 24/7 hosting depends on the selected host and plan. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
+This is an expanded starter, not a fully production-certified platform. Scheduled image/Reels publishing, Meta account insights, recent post listing, comment reading and comment replies are implemented, subject to account eligibility, API permissions and review. AI image generation and database-backed multi-admin roles are included. Safepay recurring checkout and signed webhook status tracking are included, but feature paywall/customer self-service are not; guaranteed 24/7 hosting depends on the selected host and plan. Free hosting may sleep or impose quotas. AI usage may cost money. Use HTTPS, persistent storage, strong secrets, restrict admin access and review privacy/retention. Never commit .env or access tokens.
 
 
 ## Instagram media understanding
@@ -199,7 +199,7 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Images are saved as token-addressed files in MEDIA_UPLOAD_DIR and displayed in the admin gallery. Admins can delete saved generated assets; Operators can generate and reuse them.
 - Set AI_IMAGE_MODEL to a model supported by the configured provider (default: `gpt-image-2.6-flare`). This local-storage flow requires base64 image output; hosted-URL-only provider responses are not accepted.
 - Set PUBLIC_BASE_URL to the app's public HTTPS origin and use persistent storage. Without a public HTTPS origin, previews work in the dashboard but Meta cannot fetch the images for publishing.
-- Image generation may incur provider usage charges. It creates new artwork; it does not yet edit uploaded reference images.
+- Image generation and reference-image editing may incur provider usage charges. Reference edits create a new asset and never overwrite the uploaded source.
 
 
 ## Safepay recurring billing (Pakistan-friendly gateway)
