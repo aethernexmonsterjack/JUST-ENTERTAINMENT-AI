@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     meta_access_token: str = ""
     instagram_account_id: str = ""
     meta_graph_version: str = "v27.0"
+    meta_api_host: str = "graph.facebook.com"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
