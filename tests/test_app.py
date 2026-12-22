@@ -277,3 +277,33 @@ def test_voice_upload_and_public_media_require_valid_access():
     )
     assert response.status_code == 401
     assert client.get("/media/not-a-valid-token").status_code == 404
+
+def test_voice_audio_normalization_falls_back_without_ffmpeg(monkeypatch):
+    from app.media import normalize_voice_audio
+
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError("ffmpeg not installed")
+
+    monkeypatch.setattr("app.media.subprocess.run", unavailable)
+    data, mime, extension = normalize_voice_audio(b"webm-audio", "audio/webm;codecs=opus")
+    assert (data, mime, extension) == (b"webm-audio", "audio/webm", ".webm")
+
+
+def test_voice_audio_normalization_uses_mp3_when_ffmpeg_succeeds(monkeypatch):
+    from types import SimpleNamespace
+    from app.media import normalize_voice_audio
+
+    monkeypatch.setattr("app.media.subprocess.run", lambda *a, **k: SimpleNamespace(stdout=b"mp3-audio"))
+    data, mime, extension = normalize_voice_audio(b"webm-audio", "audio/webm")
+    assert (data, mime, extension) == (b"mp3-audio", "audio/mpeg", ".mp3")
+
+
+def test_voice_audio_rejects_empty_and_unsupported_input():
+    from app.media import normalize_voice_audio
+
+    for data, mime in ((b"", "audio/webm"), (b"data", "application/octet-stream")):
+        try:
+            normalize_voice_audio(data, mime)
+            assert False, "invalid voice input must be rejected"
+        except ValueError:
+            pass
