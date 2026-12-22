@@ -49,7 +49,7 @@
     <aside><div class="inbox-label">CONVERSATIONS</div><input id="thread-search" class="thread-search" type="search" placeholder="Search people or messages…" autocomplete="off"><div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
     <div class="thread-view">
       <div id="thread-title" class="thread-title">Choose a conversation</div>
-      <div class="thread-toolbar"><input id="message-search" type="search" placeholder="Find in this chat…" disabled><button id="thread-refresh" class="secondary" type="button" disabled>Refresh chat</button></div>
+      <div class="thread-toolbar"><input id="message-search" type="search" placeholder="Find in this chat…" disabled><select id="message-filter" aria-label="Filter messages" disabled><option value="all">All messages</option><option value="pinned">Pinned only</option><option value="saved">Saved only</option></select><button id="thread-refresh" class="secondary" type="button" disabled>Refresh chat</button></div>
       <div id="thread" class="thread"><p class="muted">Incoming Instagram messages appear here after webhook setup.</p></div>
       <div id="typing-preview" class="typing-preview" hidden><span class="typing-dots"><i></i><i></i><i></i></span><span>Typing…</span></div>
       <div class="contact-tools">
