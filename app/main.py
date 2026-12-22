@@ -27,9 +27,12 @@ from app.media import download_media, inspect_image, inspect_video, safe_media_u
 from app.meta_api import (
     MetaAPIError,
     get_account_insights,
+    get_media_insights,
+    get_publishing_quota,
     is_public_https_url,
     list_media_comments,
     list_recent_media,
+    list_recent_stories,
     publish_image_or_reel,
     reply_to_comment,
 )
@@ -724,6 +727,39 @@ async def instagram_media(req: Request, limit: int = 20):
         raise HTTPException(status_code=503, detail="INSTAGRAM_ACCOUNT_ID is not configured.")
     try:
         return await list_recent_media(limit)
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/instagram/stories")
+async def instagram_stories(req: Request, limit: int = 20):
+    admin(req)
+    if not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="INSTAGRAM_ACCOUNT_ID is not configured.")
+    try:
+        return await list_recent_stories(limit)
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/instagram/publishing-quota")
+async def instagram_publishing_quota(req: Request):
+    admin(req)
+    try:
+        return await get_publishing_quota()
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/instagram/media/{media_id}/insights")
+async def instagram_media_insights(
+    media_id: str,
+    req: Request,
+    metrics: str = "reach,views,likes,comments,saved,shares,total_interactions",
+):
+    admin(req)
+    try:
+        return await get_media_insights(media_id, [value.strip() for value in metrics.split(",")])
     except MetaAPIError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
