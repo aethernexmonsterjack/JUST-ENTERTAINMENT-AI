@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     instagram_account_id: str = ""
     meta_graph_version: str = "v27.0"
     meta_api_host: str = "graph.facebook.com"
+    media_upload_dir: str = "./data/uploads"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
