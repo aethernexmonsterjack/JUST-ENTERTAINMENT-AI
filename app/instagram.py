@@ -89,3 +89,20 @@ async def send_reaction(recipient: str, message_id: str, emoji: str | None = Non
     except httpx.HTTPError as exc:
         logger.warning("Instagram reaction request failed: %s", exc.__class__.__name__)
         return False
+
+
+async def send_typing_action(recipient: str, action: str = "typing_on") -> bool:
+    """Best-effort Instagram typing indicator sender."""
+    if action not in {"typing_on", "typing_off"} or not settings.meta_access_token or not settings.instagram_account_id:
+        return False
+    url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10, connect=5)) as client:
+            response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_access_token}"}, json={"recipient": {"id": recipient}, "sender_action": action})
+            if not response.is_success:
+                logger.info("Instagram typing action unavailable: status=%s", response.status_code)
+                return False
+            return True
+    except httpx.HTTPError as exc:
+        logger.info("Instagram typing action unavailable: %s", exc.__class__.__name__)
+        return False
