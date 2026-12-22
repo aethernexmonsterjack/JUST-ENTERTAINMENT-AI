@@ -148,3 +148,7 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Import merges contact settings and conversation data; messages with an already-known external Meta message ID are skipped. Existing contact profiles are updated from the backup.
 - Quick replies, FAQs and media metadata are deduplicated where matching records exist. Imported scheduled posts are always marked `paused_import`; review and reschedule them manually to avoid surprise publishing.
 - Credentials, settings and session secrets are never imported. Use a trusted backup only: it contains private messages, memory summaries, contact notes and tags. Restore is admin-session protected and same-origin checked.
+
+
+## Bulk contact operations
+Authenticated admins can apply one operation to up to 100 selected contact IDs with `POST /api/contacts/bulk`. Supported actions: `bot_on`, `bot_off`, `reactions_on`, `reactions_off`, `delay_on`, `delay_off`, `block`, `unblock`, `opt_out`, `allow_messages`, `add_tag`, and `remove_tag`. Requests are validated as a complete batch: if any contact ID is missing, no contacts are changed. Duplicate IDs are collapsed, tag lists are capped, and each operation is recorded in the audit log. This endpoint changes local contact settings; it does not send Instagram messages.
