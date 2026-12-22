@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import random
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,6 +75,15 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN external_id VARCHAR(255) NOT NULL DEFAULT ''")
     if 'reaction' not in columns:
         connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN reaction VARCHAR(32) NOT NULL DEFAULT ''")
+    contact_columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('contacts')}
+    if 'delay_enabled' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_enabled BOOLEAN NOT NULL DEFAULT 0")
+    if 'delay_min_seconds' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_min_seconds INTEGER NOT NULL DEFAULT 3")
+    if 'delay_max_seconds' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_max_seconds INTEGER NOT NULL DEFAULT 12")
+    if 'memory_summary' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN memory_summary TEXT NOT NULL DEFAULT ''")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
@@ -110,6 +120,10 @@ class ContactPayload(BaseModel):
     tags: str | None = Field(default=None, max_length=500)
     blocked: bool | None = None
     opted_out: bool | None = None
+    delay_enabled: bool | None = None
+    delay_min_seconds: int | None = Field(default=None, ge=0, le=120)
+    delay_max_seconds: int | None = Field(default=None, ge=0, le=120)
+    memory_summary: str | None = Field(default=None, max_length=5000)
 
 
 class QuickReplyPayload(BaseModel):
@@ -228,11 +242,15 @@ def thread_messages(db: Session, user_id: str, limit: int = 50, after_id: int = 
     return list(db.scalars(statement).all())
 
 
-def ai_history(items):
-    return [
+def ai_history(items, memory_summary: str = ""):
+    history = []
+    if memory_summary.strip():
+        history.append({"role": "assistant", "content": "[Persistent conversation memory supplied by the admin/user: " + memory_summary.strip()[:5000] + "]"})
+    history.extend(
         {"role": "assistant" if item.direction == "out" else "user", "content": item.text}
         for item in items
-    ]
+    )
+    return history
 
 
 def find_faq(db: Session, text: str):
@@ -256,11 +274,13 @@ async def make_reply(db: Session, user_id: str, text: str):
         return faq
     # The incoming message has already been persisted. Exclude it here because answer()
     # appends the current user message itself.
-    history = thread_messages(db, user_id, limit=21)
+    history = thread_messages(db, user_id, limit=80)
     if history and history[-1].direction == "in" and history[-1].text == text:
         history = history[:-1]
     style = setting(db, "chat_style", "long_flirty")
-    return await answer(text, ai_history(history[-20:]), style=style) or (
+    contact = db.get(Contact, user_id)
+    memory_summary = contact.memory_summary if contact else ""
+    return await answer(text, ai_history(history[-60:], memory_summary), style=style) or (
         "😎 Main yahan hoon! /help likho ya apna sawal poochho."
     )
 
@@ -636,6 +656,10 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
             "tags": item.tags,
             "blocked": item.blocked,
             "opted_out": item.opted_out,
+            "delay_enabled": item.delay_enabled,
+            "delay_min_seconds": item.delay_min_seconds,
+            "delay_max_seconds": item.delay_max_seconds,
+            "memory_summary": item.memory_summary,
             "updated_at": item.updated_at.isoformat() if item.updated_at else "",
         }
         for item in items
@@ -648,6 +672,11 @@ def update_contact(user_id: str, payload: ContactPayload, req: Request, db: Sess
     protect_browser(req)
     contact = get_or_create_contact(db, user_id)
     changes = payload.model_dump(exclude_unset=True)
+    if "delay_min_seconds" in changes or "delay_max_seconds" in changes:
+        minimum = changes.get("delay_min_seconds", contact.delay_min_seconds)
+        maximum = changes.get("delay_max_seconds", contact.delay_max_seconds)
+        if maximum < minimum:
+            raise HTTPException(status_code=422, detail="Maximum delay must be greater than or equal to minimum delay.")
     for key, value in changes.items():
         setattr(contact, key, value)
     db.commit()
@@ -1063,6 +1092,12 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
                 continue
 
             output = await make_reply(db, sender, incoming)
+            # Delays are opt-in per contact; everyone else keeps the normal fast path.
+            if contact.delay_enabled:
+                low = max(0, min(120, int(contact.delay_min_seconds or 0)))
+                high = max(low, min(120, int(contact.delay_max_seconds or low)))
+                if high > 0:
+                    await asyncio.sleep(random.uniform(low, high))
             delivered = await send_text(sender, output)
             db.add(
                 Message(
