@@ -46,3 +46,6 @@ This project does not automate Meta App Review or grant permissions. Exact permi
 
 ## Continuous integration
 GitHub Actions checks Python syntax and runs the automated test suite on pushes to `main` and pull requests targeting `main`.
+
+
+CI uses a SHA-256-aware Git initialization step because this repository was created with Git's SHA-256 object format.
