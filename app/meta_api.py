@@ -245,6 +245,34 @@ async def list_recent_media(limit: int = 20):
     )
 
 
+async def list_recent_stories(limit: int = 20):
+    return await graph_request(
+        "GET",
+        f"{settings.instagram_account_id}/stories",
+        params={
+            "fields": "id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url,media_url",
+            "limit": min(max(limit, 1), 50),
+        },
+    )
+
+
+MEDIA_METRICS = {
+    "reach", "views", "likes", "comments", "saved", "shares", "total_interactions",
+    "follows", "profile_visits", "profile_activity", "ig_reels_avg_watch_time",
+    "ig_reels_video_view_total_time", "reels_skip_rate", "reposts",
+    "crossposted_views", "facebook_views", "navigation", "replies", "link_clicks",
+}
+
+
+async def get_media_insights(media_id: str, metrics: list[str]):
+    selected = list(dict.fromkeys(metric for metric in metrics if metric in MEDIA_METRICS))
+    if not selected:
+        raise MetaAPIError("No supported media insight metrics were requested")
+    return await graph_request(
+        "GET", f"{media_id}/insights", params={"metric": ",".join(selected)}
+    )
+
+
 async def list_media_comments(media_id: str, limit: int = 50):
     return await graph_request(
         "GET",
