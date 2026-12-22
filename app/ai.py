@@ -260,7 +260,7 @@ async def _select_model(client, text: str, history=None) -> str:
 
     # Simple everyday messages favour a fast/mini model; complex requests favour
     # the strongest available reasoning/general model exposed by the provider.
-    words = re.findall(r"\\w+", text or "")
+    words = re.findall(r"\w+", text or "")
     complex_markers = (
         "explain", "analyze", "analyse", "compare", "debug", "code", "write", "story",
         "plan", "research", "why", "how", "step by step", "تفصیل", "samjhao", "kyun",
@@ -297,7 +297,7 @@ def _response_length(text: str, history=None) -> str:
     """Estimate the useful reply length without treating word count as the only signal."""
     value = (text or "").strip()
     lowered = value.casefold()
-    words = re.findall(r"\\w+", value, flags=re.UNICODE)
+    words = re.findall(r"\w+", value, flags=re.UNICODE)
     short_signals = (
         "hi", "hey", "hello", "hmm", "ok", "okay", "lol", "😂", "❤️",
         "wyd", "sup", "good morning", "good night", "kya haal",
