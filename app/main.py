@@ -23,7 +23,7 @@ from app.ai import answer
 from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
-from app.instagram import send_attachment, send_reaction, send_text
+from app.instagram import send_attachment, send_reaction, send_text, send_typing_action
 from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio
 from app.meta_api import (
     MetaAPIError,
