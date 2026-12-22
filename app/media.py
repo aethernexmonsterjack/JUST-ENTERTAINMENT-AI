@@ -2,6 +2,9 @@ import base64
 import os
 import subprocess
 import tempfile
+import re
+import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -93,7 +96,7 @@ async def inspect_image(data: bytes, mime: str) -> str:
         return response.json()["choices"][0]["message"]["content"].strip()
 
 
-async def transcribe_audio(data: bytes, filename: str = "voice.ogg") -> str:
+async def transcribe_audio(data: bytes, filename: str = "voice.ogg", mime_type: str = "audio/ogg") -> str:
     if not settings.ai_api_key:
         return "Voice note received. Configure AI_API_KEY to enable transcription."
 
@@ -136,7 +139,7 @@ async def inspect_video(data: bytes) -> str:
                 check=True, capture_output=True, timeout=45,
             )
             with open(audio_path, "rb") as audio:
-                transcript = await transcribe_audio(audio.read(), "video-audio.mp3")
+                transcript = await transcribe_audio(audio.read(), "video-audio.mp3", "audio/mpeg")
         except (OSError, subprocess.SubprocessError, ValueError, httpx.HTTPError):
             pass
 
@@ -179,3 +182,33 @@ def normalize_voice_audio(data: bytes, mime: str) -> tuple[bytes, str, str]:
     if not extension:
         raise ValueError("Unsupported audio MIME type")
     return data, (mime or "").split(";", 1)[0].strip().lower(), extension
+
+
+def cleanup_voice_uploads(directory: str | Path, retention_days: int, now: float | None = None) -> dict:
+    """Delete only old app-generated voice files; zero retention disables cleanup."""
+    if retention_days <= 0:
+        return {"deleted_files": 0, "deleted_bytes": 0, "disabled": True}
+    root = Path(directory)
+    if not root.exists() or not root.is_dir():
+        return {"deleted_files": 0, "deleted_bytes": 0, "disabled": False}
+    cutoff = (time.time() if now is None else now) - retention_days * 86400
+    allowed_extensions = set(VOICE_MIME_EXTENSIONS.values())
+    deleted_files = 0
+    deleted_bytes = 0
+    for path in root.iterdir():
+        if path.is_symlink() or not path.is_file():
+            continue
+        if not re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]+", path.name):
+            continue
+        if path.suffix.lower() not in allowed_extensions:
+            continue
+        try:
+            stat = path.stat()
+            if stat.st_mtime >= cutoff:
+                continue
+            path.unlink()
+            deleted_files += 1
+            deleted_bytes += stat.st_size
+        except OSError:
+            continue
+    return {"deleted_files": deleted_files, "deleted_bytes": deleted_bytes, "disabled": False}
