@@ -1699,12 +1699,16 @@ def safepay_origin_is_valid(value: str) -> bool:
 
 
 def safepay_configuration():
+    public_origin = settings.public_base_url.strip().rstrip("/")
+    success_url = settings.safepay_success_url.strip() or (public_origin + "/admin?billing=return" if public_origin else "")
+    cancel_url = settings.safepay_cancel_url.strip() or (public_origin + "/admin?billing=cancel" if public_origin else "")
     return {
         "secret_key": bool(settings.safepay_secret_key),
         "webhook_secret": bool(settings.safepay_webhook_secret),
         "plan_id": bool(settings.safepay_plan_id),
-        "success_url": bool(settings.safepay_success_url or settings.public_base_url),
-        "cancel_url": bool(settings.safepay_cancel_url or settings.public_base_url),
+        "success_url": is_public_https_url(success_url),
+        "cancel_url": is_public_https_url(cancel_url),
+        "public_origin": is_public_https_url(public_origin),
         "host": bool(
             safepay_origin_is_valid(settings.safepay_host)
             and safepay_origin_is_valid(settings.safepay_checkout_host)
@@ -1854,10 +1858,13 @@ async def create_billing_checkout(
 ):
     owner_admin(req)
     protect_browser(req)
-    if not settings.safepay_secret_key or not settings.safepay_plan_id:
-        raise HTTPException(status_code=503, detail="Configure SAFEPAY_SECRET_KEY and SAFEPAY_PLAN_ID first.")
     if settings.safepay_environment not in {"sandbox", "production"}:
         raise HTTPException(status_code=503, detail="SAFEPAY_ENV must be sandbox or production.")
+    if not safepay_ready():
+        raise HTTPException(
+            status_code=503,
+            detail="Safepay checkout is disabled until merchant/webhook secrets, recurring plan, allowed Safepay hosts and public HTTPS callback origin are configured.",
+        )
 
     origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
     redirect_url = settings.safepay_success_url.strip() or (origin + "/admin?billing=return")

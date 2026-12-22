@@ -1096,3 +1096,16 @@ def test_safepay_webhook_rejects_invalid_signatures_and_ignores_one_time_payment
     with SessionLocal() as db:
         item = db.get(BillingSubscription, reference)
         assert item.status == "pending"
+
+
+def test_safepay_checkout_requires_webhook_secret_even_with_plan_and_merchant_key(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "safepay_secret_key", "configured-secret")
+    monkeypatch.setattr(settings, "safepay_webhook_secret", "")
+    monkeypatch.setattr(settings, "safepay_plan_id", "plan_sandbox_test")
+    monkeypatch.setattr(settings, "safepay_environment", "sandbox")
+    monkeypatch.setattr(settings, "safepay_host", "https://sandbox.api.getsafepay.com")
+    monkeypatch.setattr(settings, "safepay_checkout_host", "https://sandbox.api.getsafepay.com")
+    monkeypatch.setattr(settings, "public_base_url", "https://app.example.com")
+    response = _owner_client().post("/api/billing/checkout", json={"email": "customer@example.com"})
+    assert response.status_code == 503
