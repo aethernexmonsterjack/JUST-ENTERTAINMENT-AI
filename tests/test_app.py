@@ -179,3 +179,17 @@ def test_contact_memory_has_a_bounded_size():
         assert False, "memory summary must be bounded"
     except ValidationError:
         pass
+
+
+
+def test_typing_payload_only_accepts_supported_actions():
+    from app.main import TypingPayload
+    from pydantic import ValidationError
+
+    assert TypingPayload(action="typing_on").action == "typing_on"
+    assert TypingPayload(action="typing_off").action == "typing_off"
+    try:
+        TypingPayload(action="typing")
+        assert False, "unknown typing actions must be rejected"
+    except ValidationError:
+        pass
