@@ -1,26 +1,87 @@
-from datetime import datetime,timezone
-from sqlalchemy import Boolean,DateTime,Integer,String,Text
-from sqlalchemy.orm import Mapped,mapped_column
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
 from app.db import Base
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
 class Setting(Base):
- __tablename__="settings"
- key:Mapped[str]=mapped_column(String(80),primary_key=True)
- value:Mapped[str]=mapped_column(Text,default="")
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
 class Message(Base):
- __tablename__="messages"
- id:Mapped[int]=mapped_column(Integer,primary_key=True)
- user_id:Mapped[str]=mapped_column(String(160),index=True)
- direction:Mapped[str]=mapped_column(String(12))
- text:Mapped[str]=mapped_column(Text)
- created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
- handed_off:Mapped[bool]=mapped_column(Boolean,default=False)
+    __tablename__ = "messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(160), index=True)
+    direction: Mapped[str] = mapped_column(String(12))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    handed_off: Mapped[bool] = mapped_column(Boolean, default=False)
+
 
 class MediaAsset(Base):
- __tablename__="media_assets"
- id:Mapped[int]=mapped_column(Integer,primary_key=True)
- user_id:Mapped[str]=mapped_column(String(160),index=True)
- media_type:Mapped[str]=mapped_column(String(20))
- media_url:Mapped[str]=mapped_column(Text)
- mime_type:Mapped[str]=mapped_column(String(120),default="application/octet-stream")
- analysis:Mapped[str]=mapped_column(Text,default="")
- created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+    __tablename__ = "media_assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(160), index=True)
+    media_type: Mapped[str] = mapped_column(String(20))
+    media_url: Mapped[str] = mapped_column(Text)
+    mime_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
+    analysis: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class Contact(Base):
+    __tablename__ = "contacts"
+
+    user_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[str] = mapped_column(String(500), default="")
+    blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    opted_out: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class QuickReply(Base):
+    __tablename__ = "quick_replies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(100))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class FAQEntry(Base):
+    __tablename__ = "faq_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    keywords: Mapped[str] = mapped_column(String(500))
+    response: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ProcessedWebhookEvent(Base):
+    __tablename__ = "processed_webhook_events"
+
+    event_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action: Mapped[str] = mapped_column(String(100))
+    details: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
