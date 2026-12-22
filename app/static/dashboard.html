@@ -98,6 +98,35 @@
   </div>
 </section>
 
+<section class="creator-studio">
+  <div class="section-heading"><div><h2>Publishing Studio</h2><p class="muted">Schedule image posts and Reels. Media must be hosted at a public HTTPS URL.</p></div></div>
+  <div class="grid">
+    <article>
+      <h3>Create a scheduled post</h3>
+      <form id="publish-form" class="stack-form">
+        <select id="publish-type"><option value="IMAGE">Image post</option><option value="REELS">Reel</option></select>
+        <input id="publish-url" type="url" placeholder="Public HTTPS image / video URL" required maxlength="2000">
+        <input id="publish-time" type="datetime-local" required>
+        <textarea id="publish-caption" rows="4" placeholder="Caption, hashtags and mentions…" maxlength="2200"></textarea>
+        <button>Schedule post</button>
+      </form>
+      <p class="muted">Publishing uses Meta's media container → publish flow and the account's API quota. A post is not sent until the selected time.</p>
+    </article>
+    <article>
+      <h3>Scheduled queue</h3>
+      <div id="publishing-list" class="management-list"><p class="muted">Loading scheduled posts…</p></div>
+    </article>
+  </div>
+</section>
+
+<section class="creator-insights">
+  <div class="section-heading"><div><h2>Creator Insights & Comments</h2><p class="muted">Account metrics, recent posts and comment replies from Meta.</p></div><button id="load-insights" class="secondary">Refresh insights</button></div>
+  <div id="insights-grid" class="insights-grid"><p class="muted">Press refresh after insights permission is approved.</p></div>
+  <h3>Recent Instagram posts</h3>
+  <div id="recent-posts" class="management-list"><p class="muted">Press refresh to load recent posts.</p></div>
+  <div id="comments-panel" class="comments-panel"><p class="muted">Choose a post to read and reply to comments.</p></div>
+</section>
+
 <section>
   <div class="section-heading"><div><h2>Recent message activity</h2><p class="muted">Latest incoming and outgoing messages.</p></div></div>
   <div class="table"><table><thead><tr><th>User</th><th>Direction</th><th>Message</th><th>Time</th></tr></thead><tbody id="rows"></tbody></table></div>
