@@ -101,9 +101,15 @@ class FAQPayload(BaseModel):
     enabled: bool = True
 
 
-class ScheduledPostPayload(BaseModel):
-    media_type: Literal["IMAGE", "REELS"]
+class CarouselItemPayload(BaseModel):
+    media_type: Literal["IMAGE", "VIDEO"] = "IMAGE"
     media_url: str = Field(min_length=12, max_length=2000)
+
+
+class ScheduledPostPayload(BaseModel):
+    media_type: Literal["IMAGE", "REELS", "CAROUSEL", "STORY_IMAGE", "STORY_VIDEO"]
+    media_url: str = Field(default="", max_length=2000)
+    media_items: list[CarouselItemPayload] = Field(default_factory=list, max_length=20)
     caption: str = Field(default="", max_length=2200)
     scheduled_for: datetime
 
@@ -639,8 +645,16 @@ def publishing_posts(req: Request, db: Session = Depends(get_db)):
 def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Session = Depends(get_db)):
     admin(req)
     protect_browser(req)
-    if not is_public_https_url(payload.media_url):
-        raise HTTPException(status_code=422, detail="Media URL must be a public HTTPS URL.")
+    if payload.media_type == "CAROUSEL":
+        if not 2 <= len(payload.media_items) <= 20:
+            raise HTTPException(status_code=422, detail="Carousel needs between 2 and 20 image/video items.")
+        if any(not is_public_https_url(item.media_url) for item in payload.media_items):
+            raise HTTPException(status_code=422, detail="Every carousel item must use a public HTTPS URL.")
+        stored_media_url = json.dumps([item.model_dump() for item in payload.media_items])
+    else:
+        if not is_public_https_url(payload.media_url):
+            raise HTTPException(status_code=422, detail="Media URL must be a public HTTPS URL.")
+        stored_media_url = payload.media_url
     if payload.scheduled_for.tzinfo is None:
         raise HTTPException(status_code=422, detail="Schedule time must include a timezone.")
     scheduled = payload.scheduled_for.astimezone(timezone.utc).replace(tzinfo=None)
@@ -649,7 +663,7 @@ def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Sessi
         raise HTTPException(status_code=422, detail="Choose a time at least one minute in the future.")
     item = ScheduledPost(
         media_type=payload.media_type,
-        media_url=payload.media_url,
+        media_url=stored_media_url,
         caption=payload.caption.strip(),
         scheduled_for=scheduled,
         status="scheduled",
