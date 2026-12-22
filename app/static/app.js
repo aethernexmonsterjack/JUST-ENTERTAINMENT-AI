@@ -38,6 +38,7 @@ async function load(){
     $('ig').textContent=data.instagram_configured?'Configured':'Setup needed';
     $('bot').checked=data.bot_enabled;
     $('human').checked=data.human_takeover;
+    renderControlStatus(data);
     const messages=await api('/api/messages');
     $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
     await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle()]);
@@ -157,9 +158,39 @@ async function loadMedia(){
     return '<article class="media-card"><div class="media-kind">'+safe(item.type.toUpperCase())+'</div>'+preview+'<p>'+safe(item.analysis)+'</p><small>'+safe(time(item.time))+'</small></article>';
   }).join(''):'<p class="muted">No media received in this conversation.</p>';
 }
+function renderControlStatus(data){
+  const status=$('control-status');
+  if(!status)return;
+  const enabled=!!data.bot_enabled;
+  const takeover=!!data.human_takeover;
+  status.classList.toggle('is-live',enabled&&!takeover);
+  status.classList.toggle('is-paused',!enabled||takeover);
+  status.textContent=takeover
+    ?'HUMAN TAKEOVER · Automation paused'
+    :enabled
+      ?'BOT LIVE · Auto-replies and smart reactions enabled'
+      :'BOT OFF · Automatic replies and reactions disabled';
+}
 async function control(key,value){
-  try{await api('/api/control',{method:'POST',body:JSON.stringify({[key]:value})})}
-  catch(error){showError(error);load()}
+  const controls=[$('bot'),$('human')];
+  controls.forEach(input=>input.disabled=true);
+  try{
+    await api('/api/control',{method:'POST',body:JSON.stringify({[key]:value})});
+    const data=await api('/api/dashboard');
+    controls[0].checked=!!data.bot_enabled;
+    controls[1].checked=!!data.human_takeover;
+    renderControlStatus(data);
+  }catch(error){
+    showError(error);
+    try{
+      const data=await api('/api/dashboard');
+      controls[0].checked=!!data.bot_enabled;
+      controls[1].checked=!!data.human_takeover;
+      renderControlStatus(data);
+    }catch(refreshError){console.error(refreshError)}
+  }finally{
+    controls.forEach(input=>input.disabled=false);
+  }
 }
 async function loadQuickReplies(){
   quickReplies=await api('/api/quick-replies');
