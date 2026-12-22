@@ -27,7 +27,7 @@ from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
 from app.instagram import send_attachment, send_reaction, send_text, send_typing_action
-from app.media import download_media, inspect_image, inspect_video, normalize_voice_audio, safe_media_url, transcribe_audio, voice_extension_for_mime
+from app.media import cleanup_voice_uploads, download_media, inspect_image, inspect_video, normalize_voice_audio, safe_media_url, transcribe_audio, voice_extension_for_mime
 from app.meta_api import (
     MetaAPIError,
     get_account_insights,
@@ -56,18 +56,38 @@ from app.models import (
 logger = logging.getLogger(__name__)
 
 
+async def media_cleanup_loop():
+    while True:
+        try:
+            result = await asyncio.to_thread(
+                cleanup_voice_uploads, VOICE_UPLOAD_DIR, settings.media_retention_days
+            )
+            if result["deleted_files"]:
+                logger.info(
+                    "Voice retention cleanup removed %s files (%s bytes)",
+                    result["deleted_files"], result["deleted_bytes"],
+                )
+        except Exception:
+            logger.exception("Voice retention cleanup failed")
+        await asyncio.sleep(86400)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     scheduler_task = asyncio.create_task(scheduler_loop())
+    cleanup_task = asyncio.create_task(media_cleanup_loop())
     application.state.post_scheduler_task = scheduler_task
+    application.state.media_cleanup_task = cleanup_task
     try:
         yield
     finally:
-        scheduler_task.cancel()
-        try:
-            await scheduler_task
-        except asyncio.CancelledError:
-            pass
+        for task in (scheduler_task, cleanup_task):
+            task.cancel()
+        for task in (scheduler_task, cleanup_task):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title=settings.app_name, version="2.0.0", lifespan=lifespan)
@@ -669,6 +689,17 @@ async def react_to_message(user_id: str, message_id: int, payload: ReactionPaylo
     audit(db, "message_reaction_removed" if not emoji else "message_reaction_sent", user_id + ":" + str(message.id))
     return {"ok": True, "reaction": message.reaction}
 
+@app.post("/api/media/cleanup")
+async def run_media_cleanup(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    result = await asyncio.to_thread(
+        cleanup_voice_uploads, VOICE_UPLOAD_DIR, settings.media_retention_days
+    )
+    audit(db, "voice_media_retention_cleanup", str(result))
+    return {"ok": True, "retention_days": settings.media_retention_days, **result}
+
+
 @app.get("/media/{token}")
 def public_uploaded_media(token: str):
     if not re.fullmatch(r"[0-9a-f]{32}", token):
@@ -1155,7 +1186,8 @@ async def process_attachment(db: Session, user_id: str, attachment: dict):
     if kind in ("image", "story_mention"):
         analysis = await inspect_image(data, mime)
     elif kind in ("audio", "voice"):
-        analysis = await transcribe_audio(data, "instagram-voice.ogg")
+        extension = voice_extension_for_mime(mime) or ".bin"
+        analysis = await transcribe_audio(data, "instagram-voice" + extension, mime)
     elif kind in ("video", "reel"):
         analysis = await inspect_video(data)
     else:
