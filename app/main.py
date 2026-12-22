@@ -109,6 +109,10 @@ class ReactionPayload(BaseModel):
     emoji: str | None = Field(default=None, max_length=32)
 
 
+class TypingPayload(BaseModel):
+    action: Literal["typing_on", "typing_off"]
+
+
 class AttachmentPayload(BaseModel):
     media_type: Literal["image", "video", "audio"]
     media_url: str = Field(min_length=12, max_length=2000)
@@ -530,6 +534,17 @@ async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: 
     db.commit()
     audit(db, "manual_reply_sent", user_id)
     return {"ok": True}
+
+
+@app.post("/api/conversations/{user_id}/typing")
+async def conversation_typing(user_id: str, payload: TypingPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    contact = db.get(Contact, user_id)
+    if contact and (contact.blocked or contact.opted_out):
+        raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
+    supported = await send_typing_action(user_id, payload.action)
+    return {"ok": supported, "supported": supported}
 
 
 @app.post("/api/conversations/{user_id}/messages/{message_id}/reaction")
@@ -1091,13 +1106,17 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             if not auto_enabled:
                 continue
 
-            output = await make_reply(db, sender, incoming)
-            # Delays are opt-in per contact; everyone else keeps the normal fast path.
-            if contact.delay_enabled:
-                low = max(0, min(120, int(contact.delay_min_seconds or 0)))
-                high = max(low, min(120, int(contact.delay_max_seconds or low)))
-                if high > 0:
-                    await asyncio.sleep(random.uniform(low, high))
+            await send_typing_action(sender, "typing_on")
+            try:
+                output = await make_reply(db, sender, incoming)
+                # Delays are opt-in per contact; everyone else keeps the normal fast path.
+                if contact.delay_enabled:
+                    low = max(0, min(120, int(contact.delay_min_seconds or 0)))
+                    high = max(low, min(120, int(contact.delay_max_seconds or low)))
+                    if high > 0:
+                        await asyncio.sleep(random.uniform(low, high))
+            finally:
+                await send_typing_action(sender, "typing_off")
             delivered = await send_text(sender, output)
             db.add(
                 Message(
