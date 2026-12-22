@@ -21,5 +21,9 @@ services:
         sync: false
       - key: INSTAGRAM_ACCOUNT_ID
         sync: false
+      - key: META_GRAPH_VERSION
+        value: v27.0
+      - key: META_API_HOST
+        value: graph.facebook.com
       - key: AI_API_KEY
         sync: false
