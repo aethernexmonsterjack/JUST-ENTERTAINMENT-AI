@@ -29,13 +29,13 @@ async def transcribe_audio(data,filename="voice.ogg"):
         r=await c.post(settings.ai_base_url.rstrip("/")+"/audio/transcriptions",headers={"Authorization":f"Bearer {settings.ai_api_key}"},data={"model":"whisper-1"},files={"file":(filename,data,"application/octet-stream")})
         r.raise_for_status()
         return r.json().get("text","").strip() or "No speech detected."
-async def inspect_video(data):
+async async def inspect_video(data):
     # Video is summarized from extracted audio when ffmpeg is available.
     import subprocess
     with tempfile.TemporaryDirectory() as d:
         src=os.path.join(d,"clip.mp4");wav=os.path.join(d,"audio.mp3")
         with open(src,"wb") as f:f.write(data)
-        try: subprocess.run(["ffmpeg","-y","-i",src,"-vn","-t","90","-ac","1","-b:a","64k",wav],check=True,capture_output=True,timeout=35)
-        except Exception:return "Video received. Video preview is available in the inbox; audio extraction needs ffmpeg."
+        frame=os.path.join(d,"frame.jpg")\n        try: subprocess.run(["ffmpeg","-y","-ss","1","-i",src,"-frames:v","1","-q:v","4",frame],check=True,capture_output=True,timeout=35)\n        except Exception: frame=""\n        visual=""\n        if frame and os.path.exists(frame):\n            with open(frame,"rb") as vf: visual=await inspect_image(vf.read(),"image/jpeg")\n        try: subprocess.run(["ffmpeg","-y","-i",src,"-vn","-t","90","-ac","1","-b:a","64k",wav],check=True,capture_output=True,timeout=35)
+        except Exception:return "Video received. Video preview is available in the inbox; audio extraction needs ffmpeg. "+visual
         with open(wav,"rb") as f: audio=f.read()
-        return "Video audio transcript: "+(await transcribe_audio(audio,"video-audio.mp3"))
+        return "Video visual summary: "+visual+"\\nVideo audio transcript: "+(await transcribe_audio(audio,"video-audio.mp3"))
