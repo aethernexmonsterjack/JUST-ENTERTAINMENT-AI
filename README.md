@@ -141,3 +141,10 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Search is admin-session protected, limited to 2–200 characters and at most 100 results. SQL wildcard characters in user input are escaped.
 - Use the inbox's Export full backup link to download a JSON snapshot of contacts, private notes, memory summaries, message history, media metadata, quick replies, FAQs, scheduled posts and audit events.
 - The export intentionally excludes API credentials and session secrets. It contains private conversation data; encrypt it at rest and store it securely. This is an export-only backup; automatic restore/import is not implemented.
+
+
+## Full archive restore / merge
+- Admin dashboard now offers an Import backup control beside Export full backup. It accepts the schema-v1 JSON export, with a 10 MB request limit and bounded collection sizes.
+- Import merges contact settings and conversation data; messages with an already-known external Meta message ID are skipped. Existing contact profiles are updated from the backup.
+- Quick replies, FAQs and media metadata are deduplicated where matching records exist. Imported scheduled posts are always marked `paused_import`; review and reschedule them manually to avoid surprise publishing.
+- Credentials, settings and session secrets are never imported. Use a trusted backup only: it contains private messages, memory summaries, contact notes and tags. Restore is admin-session protected and same-origin checked.
