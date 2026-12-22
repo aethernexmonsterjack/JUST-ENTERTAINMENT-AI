@@ -596,6 +596,7 @@ def export_archive(req: Request, db: Session = Depends(get_db)):
             "delay_enabled": x.delay_enabled, "delay_min_seconds": x.delay_min_seconds,
             "delay_max_seconds": x.delay_max_seconds, "memory_summary": x.memory_summary,
             "chat_style": x.chat_style, "last_read_message_id": x.last_read_message_id,
+            "priority": x.priority, "snoozed_until": stamp(x.snoozed_until),
             "updated_at": stamp(x.updated_at),
         } for x in contacts],
         "messages": [{
@@ -672,6 +673,15 @@ async def import_archive(req: Request, db: Session = Depends(get_db)):
             item.delay_min_seconds, item.delay_max_seconds = minimum_delay, maximum_delay
             if row.get("chat_style") in {"global", "long_flirty", "dark_flirty", "dark_rage", "mature_chat", "dark_mode", "villain_mode", "gojo_vibe", "sukuna_vibe", "denji_vibe", "sebastian_vibe", "dazai_vibe", "nanami_vibe", "kaneki_vibe", "roast", "sigma_aura", "mixed", "friendly"}:
                 item.chat_style = row["chat_style"]
+            if row.get("priority") in {"low", "normal", "high", "urgent"}:
+                item.priority = row["priority"]
+            if row.get("snoozed_until") is None:
+                item.snoozed_until = None
+            elif isinstance(row.get("snoozed_until"), str):
+                try:
+                    item.snoozed_until = datetime.fromisoformat(row["snoozed_until"].replace("Z", "+00:00"))
+                except ValueError:
+                    pass
             db.add(item)
             counts["contacts"] += 1
 
