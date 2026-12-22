@@ -315,3 +315,74 @@ def test_contact_auto_reactions_setting_defaults_on_and_can_be_disabled():
 
     assert Contact.__table__.columns["auto_reactions_enabled"].default.arg is True
     assert ContactPayload(auto_reactions_enabled=False).auto_reactions_enabled is False
+
+
+
+def test_voice_retention_cleanup_only_removes_expired_app_voice_files(tmp_path):
+    import os
+    from app.media import cleanup_voice_uploads
+
+    old_token = "a" * 32
+    recent_token = "b" * 32
+    old_file = tmp_path / (old_token + ".mp3")
+    recent_file = tmp_path / (recent_token + ".webm")
+    unrelated = tmp_path / "important.mp3"
+    old_file.write_bytes(b"old-audio")
+    recent_file.write_bytes(b"new-audio")
+    unrelated.write_bytes(b"keep")
+    now = 2_000_000_000
+    os.utime(old_file, (now - 40 * 86400, now - 40 * 86400))
+    os.utime(recent_file, (now - 2 * 86400, now - 2 * 86400))
+    result = cleanup_voice_uploads(tmp_path, 30, now=now)
+
+    assert result == {"deleted_files": 1, "deleted_bytes": len(b"old-audio"), "disabled": False}
+    assert not old_file.exists()
+    assert recent_file.exists()
+    assert unrelated.exists()
+
+
+def test_voice_retention_zero_disables_cleanup(tmp_path):
+    from app.media import cleanup_voice_uploads
+
+    token_file = tmp_path / ("c" * 32 + ".mp3")
+    token_file.write_bytes(b"keep")
+    result = cleanup_voice_uploads(tmp_path, 0)
+
+    assert result["disabled"] is True
+    assert token_file.exists()
+
+
+def test_transcription_uses_detected_audio_mime(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.media import transcribe_audio
+
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"text": "hello"}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, *args, **kwargs):
+            captured.update(kwargs)
+            return FakeResponse()
+
+    monkeypatch.setattr("app.media.settings.ai_api_key", "test-key")
+    monkeypatch.setattr("app.media.httpx.AsyncClient", FakeClient)
+    result = asyncio.run(transcribe_audio(b"audio", "voice.mp4", "audio/mp4"))
+
+    assert result == "hello"
+    assert captured["files"]["file"] == ("voice.mp4", b"audio", "audio/mp4")
