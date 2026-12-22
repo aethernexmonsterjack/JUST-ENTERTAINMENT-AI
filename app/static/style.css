@@ -122,3 +122,5 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .chat-personality span{grid-column:2;font-size:11px}
 .chat-personality select{min-width:0}
 @media(max-width:760px){.chat-personality{grid-template-columns:1fr}.chat-personality span{grid-column:1}}
+
+.message-reaction{display:inline-flex;margin-top:6px;padding:3px 8px;border-radius:999px;background:#17111f;border:1px solid #ffffff24;font-size:14px}.bubble-actions button[data-react-message]{font-size:13px;min-width:27px;padding:4px 6px}.bubble-actions{flex-wrap:wrap}
