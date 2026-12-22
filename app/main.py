@@ -36,7 +36,7 @@ async def make_reply(db,user,text):
  command=fun_reply(text)
  if command:return command
  return await answer(text,ai_history(thread(db,user,12))) or '😎 Main yahan hoon! /help likho ya apna sawal poochho.'
-app.get('/')
+@app.get('/')
 def root():return RedirectResponse('/admin')
 @app.get('/health')
 def health():return {'status':'ok'}
