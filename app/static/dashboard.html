@@ -45,9 +45,10 @@
 <section class="inbox-section">
   <div class="inbox-head"><div><h2>Instagram DM Inbox</h2><p class="muted">Select a conversation to view history, media and contact controls.</p></div><button id="refresh" class="secondary">Refresh</button></div>
   <div class="inbox">
-    <aside><div class="inbox-label">CONVERSATIONS</div><div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
+    <aside><div class="inbox-label">CONVERSATIONS</div><input id="thread-search" class="thread-search" type="search" placeholder="Search people or messages…" autocomplete="off"><div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
     <div class="thread-view">
       <div id="thread-title" class="thread-title">Choose a conversation</div>
+      <div class="thread-toolbar"><input id="message-search" type="search" placeholder="Find in this chat…" disabled><button id="thread-refresh" class="secondary" type="button" disabled>Refresh chat</button></div>
       <div id="thread" class="thread"><p class="muted">Incoming Instagram messages appear here after webhook setup.</p></div>
       <div class="contact-tools">
         <div class="contact-heading">CONTACT CONTROLS <span id="contact-id" class="muted"></span></div>
@@ -63,7 +64,8 @@
         </div>
       </div>
       <div class="quick-strip"><span class="muted">QUICK REPLIES</span><div id="quick-reply-chips" class="quick-reply-chips"></div></div>
-      <form id="reply" class="composer"><input id="reply-text" placeholder="Write a reply…" autocomplete="off" maxlength="1500" disabled><button id="reply-send" disabled>Reply</button></form>
+      <div id="reply-context" class="reply-context" hidden></div>
+      <div class="composer-wrap"><div id="composer-count" class="composer-count">0 / 1500</div><form id="reply" class="composer"><textarea id="reply-text" placeholder="Write a reply…" autocomplete="off" maxlength="1500" rows="2" disabled></textarea><button id="reply-send" disabled>Send</button></form></div>
     </div>
   </div>
 </section>
