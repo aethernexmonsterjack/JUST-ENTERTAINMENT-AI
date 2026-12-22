@@ -152,3 +152,30 @@ def test_expanded_reaction_catalog_accepts_varied_emoji():
     assert ReactionPayload(emoji="🫶").emoji == "🫶"
     assert ReactionPayload(emoji="🪩").emoji == "🪩"
     assert ReactionPayload(emoji="💀").emoji == "💀"
+
+
+def test_contact_delay_is_opt_in_and_validated():
+    from app.main import ContactPayload
+    from pydantic import ValidationError
+
+    payload = ContactPayload(delay_enabled=True, delay_min_seconds=4, delay_max_seconds=15)
+    assert payload.delay_enabled is True
+    assert payload.delay_min_seconds == 4
+    assert payload.delay_max_seconds == 15
+    try:
+        ContactPayload(delay_min_seconds=121)
+        assert False, "delay must be capped at 120 seconds"
+    except ValidationError:
+        pass
+
+
+def test_contact_memory_has_a_bounded_size():
+    from app.main import ContactPayload
+    from pydantic import ValidationError
+
+    assert ContactPayload(memory_summary="likes Roman Urdu and short replies").memory_summary
+    try:
+        ContactPayload(memory_summary="x" * 5001)
+        assert False, "memory summary must be bounded"
+    except ValidationError:
+        pass
