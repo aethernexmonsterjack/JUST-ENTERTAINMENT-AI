@@ -22,7 +22,7 @@ from app.ai import answer
 from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
-from app.instagram import send_text
+from app.instagram import send_attachment, send_text
 from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio
 from app.meta_api import (
     MetaAPIError,
@@ -83,6 +83,11 @@ class ControlPayload(BaseModel):
 
 class MessagePayload(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
+
+
+class AttachmentPayload(BaseModel):
+    media_type: Literal["image", "video", "audio"]
+    media_url: str = Field(min_length=12, max_length=2000)
 
 
 class ContactPayload(BaseModel):
@@ -453,6 +458,32 @@ async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: 
     db.add(Message(user_id=user_id, direction="out", text=text))
     db.commit()
     audit(db, "manual_reply_sent", user_id)
+    return {"ok": True}
+
+
+@app.post("/api/conversations/{user_id}/attachment")
+async def send_conversation_attachment(
+    user_id: str,
+    payload: AttachmentPayload,
+    req: Request,
+    db: Session = Depends(get_db),
+):
+    admin(req)
+    protect_browser(req)
+    contact = db.get(Contact, user_id)
+    if contact and (contact.blocked or contact.opted_out):
+        raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
+    if not settings.meta_access_token or not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
+    if not is_public_https_url(payload.media_url):
+        raise HTTPException(status_code=422, detail="Attachment must use a public HTTPS URL.")
+    sent = await send_attachment(user_id, payload.media_type, payload.media_url)
+    if not sent:
+        raise HTTPException(status_code=502, detail="Meta did not accept the attachment. Check media URL, permissions and messaging window.")
+    label = "[" + payload.media_type.upper() + " attachment] " + payload.media_url
+    db.add(Message(user_id=user_id, direction="out", text=label))
+    db.commit()
+    audit(db, "manual_attachment_sent", user_id + ":" + payload.media_type)
     return {"ok": True}
 
 
