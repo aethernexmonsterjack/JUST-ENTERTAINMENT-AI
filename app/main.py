@@ -540,10 +540,10 @@ def search_archive(req: Request, q: str, db: Session = Depends(get_db), limit: i
         select(Message, Contact)
         .outerjoin(Contact, Contact.user_id == Message.user_id)
         .where(or_(
-            Message.text.ilike(pattern),
-            Message.user_id.ilike(pattern),
-            Contact.display_name.ilike(pattern),
-            Contact.tags.ilike(pattern),
+            Message.text.ilike(pattern, escape="\\\\"),
+            Message.user_id.ilike(pattern, escape="\\\\"),
+            Contact.display_name.ilike(pattern, escape="\\\\"),
+            Contact.tags.ilike(pattern, escape="\\\\"),
         ))
         .order_by(Message.id.desc())
         .limit(limit)
