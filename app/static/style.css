@@ -172,3 +172,17 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .archive-result span{font-size:.88rem;overflow-wrap:anywhere}
 .archive-result small{opacity:.7}
 @media(max-width:620px){.archive-search{grid-template-columns:1fr}.row-actions{width:100%}.row-actions>*{flex:1}}
+
+
+/* Bulk contact manager */
+.bulk-contact-tools{display:grid;gap:8px;padding:10px;margin:10px 0;background:#1a1424;border:1px solid #ffffff1b;border-radius:10px}
+.bulk-contact-top{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px}
+.bulk-contact-top span{color:#d4b2ff;font-size:11px}
+.bulk-select-all{display:flex;align-items:center;gap:7px;font-size:11px;color:#d9cbe6}
+.bulk-contact-tools select,.bulk-contact-tools input{font-size:11px;padding:8px}
+.bulk-contact-buttons{display:grid;grid-template-columns:1fr auto;gap:7px}
+.bulk-contact-buttons button{font-size:11px;padding:8px}
+.thread-entry{display:grid;grid-template-columns:24px minmax(0,1fr);gap:5px;align-items:stretch}
+.thread-select{display:grid;place-items:center;background:#211a2d;border-radius:8px}
+.thread-select input{width:15px;height:15px}
+.thread-entry .thread-item{min-width:0}
