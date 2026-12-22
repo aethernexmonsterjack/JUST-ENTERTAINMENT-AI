@@ -71,7 +71,8 @@ async def graph_request(method: str, path: str, *, params=None, data=None):
                 raise MetaAPIError("Meta returned an unexpected response format")
             if not response.is_success:
                 error = payload.get("error") or {}
-                message = error.get("message") or f"Meta returned HTTP {response.status_code}"
+                message = error.get("message") if isinstance(error, dict) else str(error)
+                message = message or f"Meta returned HTTP {response.status_code}"
                 raise MetaAPIError(str(message)[:500])
             if payload.get("error"):
                 raise MetaAPIError(str(payload["error"].get("message", "Meta API error"))[:500])
@@ -102,8 +103,8 @@ async def publish_image_or_reel(media_type: str, media_url: str, caption: str):
 
     # Meta processes video containers asynchronously. Poll at a restrained interval.
     ready = False
-    for _ in range(5):
-        await asyncio.sleep(12)
+    for _ in range(10):
+        await asyncio.sleep(15)
         status = await graph_request("GET", str(container_id), params={"fields": "status_code"})
         state = str(status.get("status_code", "")).upper()
         if state == "FINISHED":
