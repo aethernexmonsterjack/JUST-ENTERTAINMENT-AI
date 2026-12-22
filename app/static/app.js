@@ -469,7 +469,8 @@ $('voice-send').onclick=async()=>{
   }catch(error){showError(error)}
   finally{button.disabled=false}
 };
-\n$('attachment-form').onsubmit=async event=>{
+
+$('attachment-form').onsubmit=async event=>{
   event.preventDefault();
   if(!activeUser)return;
   const url=$('attachment-url').value.trim();
