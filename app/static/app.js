@@ -4,6 +4,7 @@ let quickReplies=[];
 let allThreads=[];
 let selectedContacts=new Set();
 let selectedMessages=new Set();
+const SAVED_INBOX_VIEWS_KEY='je_saved_inbox_views_v1';
 let replyToMessage=null;
 let messageCache=[];
 let typingIdleTimer=null;
@@ -457,6 +458,39 @@ $('bot').onchange=event=>control('bot_enabled',event.target.checked);
 $('human').onchange=event=>control('human_takeover',event.target.checked);
 $('refresh').onclick=load;
 $('thread-search').oninput=()=>loadThreads().catch(showError);
+function readSavedInboxViews(){
+  try{const value=JSON.parse(localStorage.getItem(SAVED_INBOX_VIEWS_KEY)||'[]');return Array.isArray(value)?value.filter(item=>item&&typeof item.name==='string'&&typeof item.query==='string'&&typeof item.filter==='string').slice(0,30):[]}catch{return []}
+}
+function renderSavedInboxViews(){
+  const select=$('saved-inbox-views');if(!select)return;
+  const views=readSavedInboxViews();
+  select.innerHTML='<option value="">Saved views…</option>'+views.map((view,index)=>'<option value="'+index+'">'+safe(view.name)+'</option>').join('');
+}
+$('save-inbox-view').onclick=()=>{
+  const name=prompt('Name this inbox view (e.g. VIP urgent, unread leads):');
+  if(!name||!name.trim())return;
+  const views=readSavedInboxViews();
+  const clean=name.trim().slice(0,50);
+  const existing=views.findIndex(view=>view.name.toLocaleLowerCase()===clean.toLocaleLowerCase());
+  const view={name:clean,query:$('thread-search').value||'',filter:$('bulk-contact-filter').value||'all'};
+  if(existing>=0)views[existing]=view;else views.unshift(view);
+  localStorage.setItem(SAVED_INBOX_VIEWS_KEY,JSON.stringify(views.slice(0,30)));
+  renderSavedInboxViews();$('saved-inbox-views').value=String(Math.max(0,views.findIndex(item=>item.name===clean)));
+};
+$('saved-inbox-views').onchange=()=>{
+  const index=Number($('saved-inbox-views').value);
+  if($('saved-inbox-views').value==='')return;
+  const view=readSavedInboxViews()[index];if(!view)return;
+  $('thread-search').value=view.query;$('bulk-contact-filter').value=view.filter;
+  selectedContacts.clear();loadThreads().catch(showError);
+};
+$('delete-inbox-view').onclick=()=>{
+  const index=Number($('saved-inbox-views').value);if($('saved-inbox-views').value===''||!Number.isInteger(index))return;
+  const views=readSavedInboxViews();const removed=views[index];if(!removed)return;
+  if(!confirm('Delete saved view "'+removed.name+'"?'))return;
+  views.splice(index,1);localStorage.setItem(SAVED_INBOX_VIEWS_KEY,JSON.stringify(views));renderSavedInboxViews();
+};
+renderSavedInboxViews();
 function updateBulkContactCount(){
   $('bulk-selected-count').textContent=selectedContacts.size+' selected';
   const visible=[...document.querySelectorAll('[data-select-contact]')];
