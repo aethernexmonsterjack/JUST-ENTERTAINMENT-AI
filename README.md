@@ -176,3 +176,10 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - These bulk triage operations update local inbox metadata only; they do not send DMs or change Instagram permissions.
 
 - Bulk contact manager also supports Mark as read and Mark as unread. Mark-as-unread resets the local read cursor, so incoming messages appear in the unread filter again; it does not alter Instagram message state.
+
+
+## Follow-up reminders
+- Admins can set or clear a date/time reminder on each contact.
+- Inbox rows display reminder deadlines and provide due-now and overdue filters.
+- Reminder timestamps are stored in the database and included in archive backup/restore.
+- Reminders are internal admin workflow metadata; they do not automatically send Instagram messages or notifications.
