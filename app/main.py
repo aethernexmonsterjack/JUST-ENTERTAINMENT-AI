@@ -963,6 +963,14 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
         for event in entry.get("messaging", []):
             sender = (event.get("sender") or {}).get("id")
             message = event.get("message") or {}
+            reaction_event = event.get("reaction") or {}
+            if sender and reaction_event.get("mid"):
+                mid = str(reaction_event["mid"])
+                stored = db.scalar(select(Message).where(Message.external_id == mid, Message.user_id == sender))
+                if stored:
+                    stored.reaction = str(reaction_event.get("emoji") or "") if reaction_event.get("action") == "react" else ""
+                    db.commit()
+                continue
             if not sender or message.get("is_echo"):
                 continue
             event_id = message.get("mid")
@@ -1001,7 +1009,7 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             incoming = text or "User sent media."
             if descriptions:
                 incoming += "\n" + "\n".join(descriptions)
-            db.add(Message(user_id=sender, direction="in", text=incoming))
+            db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
             db.add(ProcessedWebhookEvent(event_id=event_id))
             db.commit()
 
