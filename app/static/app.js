@@ -206,7 +206,7 @@ $('publish-form').onsubmit=async event=>{
       caption:$('publish-caption').value,
       scheduled_for:new Date(localTime).toISOString()
     })});
-    $('publish-form').reset();await loadPublishing();
+    $('publish-form').reset();$('publish-type').onchange();await loadPublishing();
   }catch(error){showError(error)}
   finally{button.disabled=false}
 };
