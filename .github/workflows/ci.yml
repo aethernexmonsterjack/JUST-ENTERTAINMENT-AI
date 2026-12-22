@@ -28,4 +28,5 @@ jobs:
           test -f app/__init__.py
           test -f app/main.py
       - run: python -m compileall -q app tests
+      - run: node --check app/static/app.js
       - run: python -m pytest -q
