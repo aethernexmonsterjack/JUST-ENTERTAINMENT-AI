@@ -28,6 +28,8 @@ class Message(Base):
     handed_off: Mapped[bool] = mapped_column(Boolean, default=False)
     external_id: Mapped[str] = mapped_column(String(255), default="", index=True)
     reaction: Mapped[str] = mapped_column(String(32), default="")
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    saved: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class MediaAsset(Base):
