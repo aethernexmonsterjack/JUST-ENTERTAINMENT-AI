@@ -213,3 +213,10 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - The app caches Safepay auth tokens in-process for about one hour. For multi-instance deployments, move token caching to Redis as recommended by Safepay. Use one app instance until token caching is shared.
 - This adds subscription checkout and status records; it does not yet impose a feature paywall or create separate public customer accounts. Subscription status is recorded for the owner to integrate with a commercial access model. Cancellation is handled from Safepay's merchant/customer subscription management; signed webhook events update local status.
 
+
+
+## AI reference-image editing
+- The Image Generation Studio now accepts a PNG, JPEG or WebP reference image (20 MB maximum) and a natural-language edit prompt.
+- The server validates the uploaded bytes, sends the reference as the image-array multipart field to the configured provider's `/images/edits` endpoint, validates returned image bytes, then saves the result as a new gallery asset.
+- The source image is never overwritten. The edited result uses the same gallery, delete, public-URL and post-planner workflow as generated images.
+- Image editing depends on the selected model/provider supporting the OpenAI-compatible image-edit endpoint and base64 output; a normal chat-completions API key alone may not include image-edit access. Provider costs may apply.

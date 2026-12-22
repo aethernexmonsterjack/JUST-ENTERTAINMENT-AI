@@ -1658,6 +1658,125 @@ async def generate_admin_images(payload: ImageGenerationPayload, req: Request, d
         "note": "Set PUBLIC_BASE_URL to your public HTTPS origin before using generated assets for Instagram publishing."}
 
 
+
+
+EDIT_INPUT_TYPES = {
+    "image/png": ("png", bytes.fromhex("89504e470d0a1a0a")),
+    "image/jpeg": ("jpg", bytes.fromhex("ffd8ff")),
+    "image/webp": ("webp", b"RIFF"),
+}
+
+
+@app.post("/api/ai/images/edit")
+async def edit_admin_image(
+    req: Request,
+    prompt: str = Form(..., min_length=4, max_length=2000),
+    upload: UploadFile = File(...),
+    size: Literal["auto", "1024x1024", "1536x1024", "1024x1536"] = Form("1024x1024"),
+    quality: Literal["auto", "low", "medium", "high", "xhigh", "max"] = Form("high"),
+    output_format: Literal["png", "jpeg", "webp"] = Form("png"),
+    db: Session = Depends(get_db),
+):
+    actor = admin(req, "operate")
+    protect_browser(req)
+    if not settings.ai_api_key:
+        raise HTTPException(status_code=503, detail="Configure AI_API_KEY to edit images.")
+    if not settings.ai_image_model.strip():
+        raise HTTPException(status_code=503, detail="Configure AI_IMAGE_MODEL.")
+
+    mime = (upload.content_type or "").split(";", 1)[0].strip().lower()
+    file_info = EDIT_INPUT_TYPES.get(mime)
+    if not file_info:
+        raise HTTPException(status_code=415, detail="Use a PNG, JPEG or WebP reference image.")
+    input_extension, input_signature = file_info
+    filename = Path(upload.filename or ("reference." + input_extension)).name
+    if not filename or filename in {".", ".."}:
+        filename = "reference." + input_extension
+
+    source_bytes = await upload.read(20 * 1024 * 1024 + 1)
+    if not source_bytes:
+        raise HTTPException(status_code=400, detail="Reference image is empty.")
+    if len(source_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Reference image exceeds the 20 MB limit.")
+    if not source_bytes.startswith(input_signature):
+        raise HTTPException(status_code=415, detail="Reference image content does not match its declared image type.")
+    if mime == "image/webp" and source_bytes[8:12] != b"WEBP":
+        raise HTTPException(status_code=415, detail="Reference image is not a valid WebP file.")
+
+    form_data = {
+        "model": settings.ai_image_model,
+        "prompt": prompt.strip(),
+        "n": "1",
+        "size": size,
+        "quality": quality,
+        "output_format": output_format,
+        "safety_identifier": hashlib.sha256(actor["u"].encode("utf-8")).hexdigest(),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(240, connect=15)) as client:
+            response = await client.post(
+                settings.ai_base_url.rstrip("/") + "/images/edits",
+                headers={"Authorization": "Bearer " + settings.ai_api_key},
+                data=form_data,
+                files=[("image[]", (filename, source_bytes, mime))],
+            )
+        if not response.is_success:
+            raise HTTPException(status_code=502, detail=f"Image provider rejected the edit (HTTP {response.status_code}). Check AI_IMAGE_MODEL and image-edit access.")
+        result = response.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        logger.warning("Image edit provider request failed: %s", exc.__class__.__name__)
+        raise HTTPException(status_code=502, detail="Image-edit provider request failed. Check provider URL, key and model access.")
+
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(data, list) or len(data) != 1:
+        raise HTTPException(status_code=502, detail="Image provider returned an invalid edit response.")
+    encoded = data[0].get("b64_json") if isinstance(data[0], dict) else None
+    if not isinstance(encoded, str) or not encoded or len(encoded) > 28 * 1024 * 1024:
+        raise HTTPException(status_code=502, detail="Provider must return base64 image data within the storage limit.")
+    try:
+        image_bytes = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=502, detail="Provider returned invalid image data.")
+    output_mime, signature = IMAGE_OUTPUT_TYPES[output_format]
+    if not image_bytes.startswith(signature) or len(image_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=502, detail="Provider returned an unexpected image format or oversized image.")
+    if output_format == "webp" and image_bytes[8:12] != b"WEBP":
+        raise HTTPException(status_code=502, detail="Provider returned an invalid WebP image.")
+
+    token = uuid.uuid4().hex
+    (VOICE_UPLOAD_DIR / (token + "." + output_format)).write_bytes(image_bytes)
+    preview_url = "/generated/" + token
+    origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
+    public_url = origin + preview_url if is_public_https_url(origin + preview_url) else ""
+    item = MediaAsset(
+        user_id="admin-generated",
+        media_type="generated_image",
+        media_url=preview_url,
+        mime_type=output_mime,
+        analysis="EDITED REFERENCE · " + prompt.strip(),
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    audit(db, "ai_image_edited", f"asset={item.id} model={settings.ai_image_model}")
+    return {
+        "model": settings.ai_image_model,
+        "image": {
+            "id": item.id,
+            "preview_url": preview_url,
+            "public_url": public_url,
+            "prompt": prompt.strip(),
+            "output_format": output_format,
+            "size": size,
+            "quality": quality,
+        },
+        "public_url_available": bool(public_url),
+        "note": "The edited image is saved in the gallery. Configure PUBLIC_BASE_URL to use it in Instagram publishing.",
+    }
+
+
 @app.delete("/api/ai/images/{asset_id}")
 def delete_generated_image(asset_id: int, req: Request, db: Session = Depends(get_db)):
     admin(req, "manage")

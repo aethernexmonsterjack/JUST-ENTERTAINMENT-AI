@@ -243,7 +243,15 @@
     <button id="image-generation-submit" type="submit">Generate images</button>
     <p class="muted">Uses AI_API_KEY and AI_IMAGE_MODEL through your configured provider. Image generation may incur provider charges. Generated files remain on persistent storage until deleted.</p>
   </form>
-  <div id="generated-image-gallery" class="generated-image-gallery"><p class="muted">Your recent generated images will appear here.</p></div>
+
+  <form id="image-edit-form" class="image-edit-form">
+    <h3>Edit an existing image</h3>
+    <p class="muted">Upload a reference image and describe the changes. The original file is not modified; a new edited image is saved to the gallery.</p>
+    <input id="image-edit-reference" type="file" accept="image/png,image/jpeg,image/webp" required>
+    <textarea id="image-edit-prompt" rows="3" maxlength="2000" placeholder="Describe precisely what to change, preserve, add or remove…" required></textarea>
+    <button id="image-edit-submit" type="submit">Edit reference image</button>
+  </form>
+  <div id="generated-image-gallery" class="generated-image-gallery"><p class="muted">Your recent generated and edited images will appear here.</p></div>
 </section>
 
 <section class="creator-insights">

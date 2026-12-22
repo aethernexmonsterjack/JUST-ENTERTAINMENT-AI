@@ -224,6 +224,32 @@ async function loadGeneratedImages(){
     box.querySelectorAll('[data-image-delete]').forEach(button=>button.onclick=()=>deleteGeneratedImage(Number(button.dataset.imageDelete)));
   }catch(error){box.innerHTML='<p class="error-text">'+safe(error.message)+'</p>'}
 }
+
+$('image-edit-form').onsubmit=async event=>{
+  event.preventDefault();
+  const file=$('image-edit-reference').files?.[0];
+  if(!file){showError(new Error('Choose a PNG, JPEG or WebP reference image.'));return}
+  if(file.size>20*1024*1024){showError(new Error('Reference image must be 20 MB or smaller.'));return}
+  const button=$('image-edit-submit');button.disabled=true;button.textContent='Editing…';
+  $('generated-image-gallery').innerHTML='<p class="muted">Sending reference image and edit instructions to the image provider…</p>';
+  try{
+    const form=new FormData();
+    form.append('upload',file,file.name);
+    form.append('prompt',$('image-edit-prompt').value.trim());
+    form.append('size',$('image-generation-size').value);
+    form.append('quality',$('image-generation-quality').value);
+    form.append('output_format',$('image-generation-format').value);
+    const response=await fetch('/api/ai/images/edit',{method:'POST',body:form});
+    let result={};
+    try{result=await response.json()}catch{}
+    if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'Image edit failed (HTTP '+response.status+').');
+    $('image-edit-form').reset();
+    await loadGeneratedImages();
+    if(!result.public_url_available)alert('Edited image saved. Configure PUBLIC_BASE_URL with your public HTTPS origin before Instagram publishing.');
+  }catch(error){$('generated-image-gallery').innerHTML='<p class="error-text">'+safe(error.message)+'</p>'}
+  finally{button.disabled=false;button.textContent='Edit reference image'}
+};
+
 async function generatedImageInfo(id){
   const items=await api('/api/ai/images?limit=100');
   const item=items.find(row=>row.id===id);

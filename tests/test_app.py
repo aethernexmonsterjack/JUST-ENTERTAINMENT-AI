@@ -1109,3 +1109,87 @@ def test_safepay_checkout_requires_webhook_secret_even_with_plan_and_merchant_ke
     monkeypatch.setattr(settings, "public_base_url", "https://app.example.com")
     response = _owner_client().post("/api/billing/checkout", json={"email": "customer@example.com"})
     assert response.status_code == 503
+
+
+
+def test_image_edit_requires_admin_login():
+    response = client.post(
+        "/api/ai/images/edit",
+        data={"prompt": "Make the background a warm sunset"},
+        files={"upload": ("ref.png", b"not-an-image", "image/png")},
+    )
+    assert response.status_code == 401
+
+
+def test_image_edit_validates_reference_mime_and_signature(monkeypatch):
+    from app.config import settings
+    from app.main import signer
+    monkeypatch.setattr(settings, "ai_api_key", "test-image-key")
+    monkeypatch.setattr(settings, "ai_image_model", "test-image-model")
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        unsupported = authenticated.post(
+            "/api/ai/images/edit",
+            data={"prompt": "Make the background a warm sunset"},
+            files={"upload": ("ref.gif", b"GIF89a", "image/gif")},
+        )
+        invalid_signature = authenticated.post(
+            "/api/ai/images/edit",
+            data={"prompt": "Make the background a warm sunset"},
+            files={"upload": ("ref.png", b"not-a-png", "image/png")},
+        )
+    assert unsupported.status_code == 415
+    assert invalid_signature.status_code == 415
+
+
+def test_image_edit_calls_provider_and_saves_edited_image(monkeypatch, tmp_path):
+    import base64
+    from app.config import settings
+    import app.main as main_module
+
+    png_data = bytes.fromhex("89504e470d0a1a0a") + b"edited-image-bytes"
+    encoded = base64.b64encode(png_data).decode("ascii")
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        def json(self):
+            return {"data": [{"b64_json": encoded}]}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["data"] = kwargs["data"]
+            captured["files"] = kwargs["files"]
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "ai_api_key", "test-image-key")
+    monkeypatch.setattr(settings, "ai_image_model", "test-image-model")
+    monkeypatch.setattr(settings, "public_base_url", "https://app.example.com")
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(main_module, "VOICE_UPLOAD_DIR", tmp_path)
+
+    with TestClient(app) as authenticated:
+        from app.main import signer
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post(
+            "/api/ai/images/edit",
+            data={"prompt": "Replace the background with a pastel pink studio", "size": "1024x1024",
+                  "quality": "high", "output_format": "png"},
+            files={"upload": ("reference.png", bytes.fromhex("89504e470d0a1a0a") + b"original-image", "image/png")},
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert captured["url"].endswith("/images/edits")
+        assert captured["data"]["model"] == "test-image-model"
+        assert captured["files"][0][0] == "image[]"
+        assert result["image"]["public_url"] == "https://app.example.com" + result["image"]["preview_url"]
+        preview = authenticated.get(result["image"]["preview_url"])
+        assert preview.status_code == 200
+        assert preview.content == png_data
+        gallery = authenticated.get("/api/ai/images")
+        assert any(item["id"] == result["image"]["id"] for item in gallery.json())
