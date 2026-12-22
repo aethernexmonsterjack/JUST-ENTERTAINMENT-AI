@@ -84,3 +84,9 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Optional automatic reactions are deliberately selective: clear laughter, thanks, affectionate compliments, congratulations and surprise cues only. Questions, help requests, conflict, distress and ambiguous messages are skipped.
 - Incoming reaction/unreaction webhooks update stored reaction state when Meta sends the event. Successful sends are recorded locally because Meta does not echo the professional account's own reactions.
 - Uses the Instagram Send API react/unreact sender actions. An eligible professional account, valid token and approved messaging permissions are required.
+
+## Per-contact reply timing and free local chat memory
+- Reply delays are OFF by default. Admins can enable a delay for individual conversations only, with a configurable minimum/maximum from 0–120 seconds. Contacts without the per-chat toggle continue on the normal fast path; the global bot pause, human takeover, block and opt-out controls still take precedence.
+- The admin inbox stores a persistent per-contact memory note in the existing local database. Add preferences, conversation context and boundaries in the contact's Long-term chat memory field; it is included in AI context, while private admin notes are not.
+- AI conversation context now includes up to the latest 60 stored messages plus the saved memory note. This uses the existing SQLite database and does not require a separate paid memory service. Keep the database on persistent storage and back it up; deleting the database removes this local history.
+- Reply timing is a natural pacing feature, not a guarantee of human presence. Respect Instagram messaging windows and recipient preferences.
