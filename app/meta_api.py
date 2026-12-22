@@ -61,7 +61,7 @@ async def graph_request(method: str, path: str, *, params=None, data=None):
                 url,
                 headers={"Authorization": f"Bearer {settings.meta_access_token}"},
                 params=params,
-                json=data if data is not None else None,
+                data=data if data is not None else None,
             )
             payload = response.json() if response.content else {}
             if not response.is_success:
