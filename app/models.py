@@ -61,6 +61,8 @@ class Contact(Base):
     memory_summary: Mapped[str] = mapped_column(Text, default="")
     chat_style: Mapped[str] = mapped_column(String(32), default="global")
     last_read_message_id: Mapped[int] = mapped_column(Integer, default=0)
+    priority: Mapped[str] = mapped_column(String(12), default="normal")
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
