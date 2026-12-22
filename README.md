@@ -127,3 +127,10 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 
 ## Independent per-contact reaction automation
 - Each contact has a separate `Automatic emoji reactions ON` switch. Turning it off prevents automatic reactions for that contact while leaving AI auto-replies untouched. The setting defaults ON for existing and new contacts; global bot pause, human takeover, block and opt-out still override it.
+
+
+## Voice media retention and transcription
+- Uploaded admin voice-note files are automatically cleaned once per day. The default retention is 30 days and only app-generated token-named audio files with supported extensions are eligible; unrelated files and symlinks are left untouched.
+- Set `MEDIA_RETENTION_DAYS=0` to disable automatic cleanup, or choose another positive number of days. Keep the upload directory on persistent storage; deleted files cannot be restored by the app.
+- Admins can also trigger the same cleanup using the authenticated `POST /api/media/cleanup` endpoint. The response reports deleted file count and bytes.
+- Incoming voice transcription now sends the actual detected audio MIME type and matching filename extension to the transcription provider instead of labeling every upload as generic binary data. Provider support and Meta's media URL availability still apply.
