@@ -97,6 +97,24 @@ $('admin-user-form').onsubmit=async event=>{
 };
 
 
+$('own-password-form').onsubmit=async event=>{
+  event.preventDefault();
+  const current=$('own-current-password').value;
+  const next=$('own-new-password').value;
+  const confirmPassword=$('own-confirm-password').value;
+  const status=$('own-password-status');
+  if(next!==confirmPassword){status.textContent='New password confirmation does not match.';return}
+  if(next.length<12){status.textContent='New password must contain at least 12 characters.';return}
+  const button=$('own-password-form').querySelector('button');
+  button.disabled=true;status.textContent='Updating password…';
+  try{
+    const result=await api('/api/me/password',{method:'POST',body:JSON.stringify({current_password:current,new_password:next})});
+    $('own-password-form').reset();
+    status.textContent=result.message||'Password changed.';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+};
+
 async function loadSafepayBilling(){
   const panel=$('billing-console');
   if(!panel)return;
