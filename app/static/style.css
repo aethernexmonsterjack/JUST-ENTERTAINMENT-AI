@@ -99,3 +99,7 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .comment-reply-form{display:flex;gap:8px;margin-top:9px}
 .comment-reply-form input{flex:1;min-width:0}
 @media(max-width:760px){.comment-reply-form{flex-direction:column}.action-stack{justify-content:flex-start}}
+
+.quota-check{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#publish-items{min-height:120px;font:12px ui-monospace,monospace}
+#publish-url[hidden],#publish-items[hidden]{display:none}
