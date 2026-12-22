@@ -118,6 +118,7 @@ class ReactionPayload(BaseModel):
 
 
 class MessageFlagsPayload(BaseModel):
+    model_config = {"extra": "forbid"}
     pinned: bool | None = None
     saved: bool | None = None
 
