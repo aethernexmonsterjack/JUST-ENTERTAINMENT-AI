@@ -159,3 +159,23 @@ def voice_extension_for_mime(value: str) -> str | None:
     """Return a safe extension for a supported audio upload MIME type."""
     mime = (value or "").split(";", 1)[0].strip().lower()
     return VOICE_MIME_EXTENSIONS.get(mime)
+
+
+def normalize_voice_audio(data: bytes, mime: str) -> tuple[bytes, str, str]:
+    """Normalize audio to MP3 when FFmpeg is available; otherwise preserve input."""
+    if not data:
+        raise ValueError("Audio data is empty")
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn", "-ac", "1",
+             "-ar", "44100", "-b:a", "96k", "-f", "mp3", "pipe:1"],
+            input=data, check=True, capture_output=True, timeout=45,
+        )
+        if result.stdout:
+            return result.stdout, "audio/mpeg", ".mp3"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    extension = voice_extension_for_mime(mime)
+    if not extension:
+        raise ValueError("Unsupported audio MIME type")
+    return data, (mime or "").split(";", 1)[0].strip().lower(), extension
