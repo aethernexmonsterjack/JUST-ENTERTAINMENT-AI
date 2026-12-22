@@ -136,3 +136,21 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .control-status{display:inline-flex;align-items:center;gap:8px;margin:12px 0 4px;padding:9px 12px;border:1px solid var(--line,#333);border-radius:999px;font-size:.82rem;font-weight:700;letter-spacing:.02em}
 .control-status.is-live{color:#15803d;background:rgba(34,197,94,.10);border-color:rgba(34,197,94,.35)}
 .control-status.is-paused{color:#b45309;background:rgba(245,158,11,.10);border-color:rgba(245,158,11,.35)}
+
+
+/* Typing, emoji and sticker chat tools */
+.typing-preview{display:flex;align-items:center;gap:9px;padding:7px 12px;color:#cbb8df;font-size:12px}
+.typing-dots{display:inline-flex;align-items:center;gap:4px}
+.typing-dots i{width:6px;height:6px;border-radius:50%;background:#c58aff;animation:typingBounce .9s infinite ease-in-out}
+.typing-dots i:nth-child(2){animation-delay:.15s}.typing-dots i:nth-child(3){animation-delay:.3s}
+@keyframes typingBounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-5px);opacity:1}}
+.sticker-tools{display:flex;gap:8px;margin:9px 0 6px}.sticker-tools button{font-size:12px}
+.emoji-panel,.sticker-panel{max-height:230px;overflow:auto;padding:11px;margin:6px 0;background:#17111f;border:1px solid #ffffff24;border-radius:12px}
+.emoji-panel section,.sticker-panel section{margin-bottom:12px}.emoji-panel small,.sticker-panel small{display:block;color:#cdb6e5;font-size:10px;margin:2px 0 7px}
+.emoji-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}.emoji-grid button{padding:5px 0;background:#ffffff0b;font-size:20px}
+.sticker-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.text-sticker{min-height:62px;background:linear-gradient(145deg,#382348,#211a31);border:1px solid #ffffff20;font-size:24px;box-shadow:0 4px 12px #0003}
+.text-sticker span{display:block;filter:drop-shadow(0 2px 3px #0008)}
+.sticker-url-row{display:flex;gap:7px;margin:7px 0}.sticker-url-row input{flex:1;min-width:0}
+.chat-sticker{display:block;width:min(190px,100%);max-height:190px;object-fit:contain;border-radius:10px;margin:4px 0}
+@media(max-width:760px){.sticker-url-row{flex-direction:column}.emoji-grid{grid-template-columns:repeat(7,minmax(0,1fr))}}
