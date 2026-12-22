@@ -122,7 +122,10 @@ async def webhook(req:Request,db:Session=Depends(get_db)):
    if not sender or msg.get('is_echo'):continue
    t=(msg.get('text') or '').strip()
    descriptions=[]
-   for attachment in (msg.get('attachments') or []):
+   attachments=list(msg.get('attachments') or [])
+   story_ref=(msg.get('reply_to') or {}).get('story') or msg.get('story') or {}
+   if story_ref.get('url') and not attachments: attachments.append({'type':'story_mention','payload':{'url':story_ref['url']}})
+   for attachment in attachments:
     payload=attachment.get('payload') or {};url=payload.get('url') or payload.get('attachment_url')
     kind=(attachment.get('type') or 'file').lower()
     if not url: descriptions.append(kind+" attachment received; media URL unavailable from Meta.");continue
