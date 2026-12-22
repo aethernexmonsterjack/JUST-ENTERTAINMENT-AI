@@ -675,7 +675,7 @@ async def import_archive(req: Request, db: Session = Depends(get_db)):
                 item.chat_style = row["chat_style"]
             if row.get("priority") in {"low", "normal", "high", "urgent"}:
                 item.priority = row["priority"]
-            if row.get("snoozed_until") is None:
+            if "snoozed_until" in row and row.get("snoozed_until") is None:
                 item.snoozed_until = None
             elif isinstance(row.get("snoozed_until"), str):
                 try:
