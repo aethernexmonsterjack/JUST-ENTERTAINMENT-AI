@@ -110,3 +110,7 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .creator-output pre{font:13px/1.6 ui-monospace,monospace;color:#f1e5ff;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px}
 .creator-output button{margin-top:10px}
 @media(max-width:760px){.creator-controls{grid-template-columns:1fr}}
+
+/* Chat experience upgrades */
+.thread-search,.thread-toolbar input{margin:0 0 10px;background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:white;padding:10px;width:100%;font:inherit;font-size:13px}.thread-toolbar{display:flex;gap:8px;align-items:center;padding:10px 0 0}.thread-toolbar input{margin:0;flex:1}.thread-toolbar button{white-space:nowrap;font-size:12px}.composer-wrap{margin-top:8px}.composer-count{font-size:10px;color:#a99bb8;text-align:right;margin:0 3px 5px}.composer textarea{flex:1;min-height:46px;max-height:130px;resize:vertical}.reply-context{background:#302440;border-left:3px solid #b56aff;padding:9px 12px;margin:8px 0;border-radius:7px;font-size:12px;color:#ded0ec}.reply-context button{float:right;padding:3px 7px;font-size:10px}.bubble{position:relative}.bubble-actions{display:flex;gap:8px;margin-top:7px}.bubble-actions button{font-size:10px;padding:4px 7px;background:#ffffff15}.message-row{align-items:flex-end}.message-row .bubble{min-width:100px}.thread-item small{font-size:10px}
+@media(max-width:760px){.thread-toolbar{flex-direction:column;align-items:stretch}.thread-toolbar button{width:100%}.composer textarea{font-size:16px}}
