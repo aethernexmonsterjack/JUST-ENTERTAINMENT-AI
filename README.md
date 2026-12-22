@@ -29,3 +29,16 @@ This is an expanded starter, not a fully production-certified platform. Schedule
 - Admin inbox supports image, video and audio playback where Meta provides an accessible media URL.
 - Media processing requires valid Meta webhook subscriptions/permissions and an AI provider supporting the configured vision and transcription endpoints. Story/reel events vary by Meta API access; this implementation processes media attachments delivered through messaging webhooks and does not scrape public stories or reels.
 - Media URLs are stored as provided by Meta and may expire. Keep the admin panel private; do not share preview links.
+
+## Admin features added
+- Contact profiles with display names, private notes, tags, block and opt-out controls.
+- Saved quick replies that admins can insert into the selected Instagram conversation.
+- Keyword-based FAQ auto-replies that run before AI fallback.
+- Admin audit history, setup checklist and readiness endpoint.
+- Incoming STOP / UNSUBSCRIBE opt-out keywords and START / UNSTOP re-subscription keywords.
+- Duplicate webhook event suppression, login throttling, browser-origin checks and bounded media downloads.
+
+## Production readiness notes
+The existing SQLite database is retained; new feature tables are created automatically on startup. Back up `data/just_entertainment.db` before deploying. Configure a strong `SECRET_KEY`, an admin password of at least 12 characters, Meta app secret, webhook verify token, Instagram access token/account ID and (optionally) an AI API key through the host's secret manager. `/health` is a liveness check and `/ready` reports production configuration readiness.
+
+This project does not automate Meta App Review or grant permissions. Exact permissions and webhook fields depend on the Instagram account type, Meta app mode, product setup and review status. Meta messaging windows and applicable platform policies still apply. The media studio can only analyze attachments actually delivered by supported webhook events. Public account scraping, scheduled publishing, Reels publishing, post insights and guaranteed always-on hosting are not included.
