@@ -109,6 +109,12 @@ class CarouselItemPayload(BaseModel):
     media_url: str = Field(min_length=12, max_length=2000)
 
 
+class CreatorAssistantPayload(BaseModel):
+    task: Literal["caption", "hashtags", "reel_script", "story_ideas", "content_calendar"]
+    brief: str = Field(min_length=2, max_length=1500)
+    tone: Literal["funny", "friendly", "professional", "emotional", "trendy"] = "friendly"
+
+
 class ScheduledPostPayload(BaseModel):
     media_type: Literal["IMAGE", "REELS", "CAROUSEL", "STORY_IMAGE", "STORY_VIDEO"]
     media_url: str = Field(default="", max_length=2000)
@@ -635,6 +641,32 @@ def serialize_scheduled_post(item: ScheduledPost):
         "error": item.error,
         "created_at": item.created_at.isoformat() if item.created_at else "",
     }
+
+
+@app.post("/api/ai/creator-assistant")
+async def ai_creator_assistant(payload: CreatorAssistantPayload, req: Request):
+    admin(req)
+    protect_browser(req)
+    if not settings.ai_api_key:
+        raise HTTPException(status_code=503, detail="Configure AI_API_KEY to use Creator Assistant.")
+    task_instructions = {
+        "caption": "Write three distinct Instagram captions, each with a clear hook and a natural call to action.",
+        "hashtags": "Suggest 12 relevant, non-spammy hashtags. Group them into broad, niche and local tags. Do not promise reach.",
+        "reel_script": "Create a 20-30 second Reel script with a first-second hook, scene-by-scene visual directions, on-screen text, voiceover and ending CTA.",
+        "story_ideas": "Create five Instagram Story frame ideas, including sticker/poll/question suggestions and concise text.",
+        "content_calendar": "Create a practical 7-day Instagram content calendar with format, topic, hook and suggested CTA for each day.",
+    }
+    prompt = (
+        "Creator task: " + task_instructions[payload.task] + "\\n"
+        + "Brand brief / topic: " + payload.brief.strip() + "\\n"
+        + "Tone: " + payload.tone + ".\\n"
+        + "Write original platform-appropriate content. Do not claim guaranteed views, followers or sales. "
+        + "Avoid misleading engagement bait. Match the brief's language; if the brief is Roman Urdu, respond in Roman Urdu."
+    )
+    result = await answer(prompt, [])
+    if not result:
+        raise HTTPException(status_code=502, detail="AI provider did not return creator content.")
+    return {"task": payload.task, "content": result}
 
 
 @app.get("/api/publishing/posts")
