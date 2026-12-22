@@ -174,3 +174,5 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Save up to 30 named inbox views in the browser, including the current conversation search and inbox filter. Views are local to that browser and do not sync between devices or admins.
 - Bulk contact manager can set Low, Normal, High or Urgent priority for up to 100 contacts, snooze selected conversations for 24 hours, or unsnooze them in one confirmed batch.
 - These bulk triage operations update local inbox metadata only; they do not send DMs or change Instagram permissions.
+
+- Bulk contact manager also supports Mark as read and Mark as unread. Mark-as-unread resets the local read cursor, so incoming messages appear in the unread filter again; it does not alter Instagram message state.
