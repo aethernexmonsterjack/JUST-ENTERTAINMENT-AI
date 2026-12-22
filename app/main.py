@@ -119,6 +119,10 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN chat_style VARCHAR(32) NOT NULL DEFAULT 'global'")
     if 'last_read_message_id' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN last_read_message_id INTEGER NOT NULL DEFAULT 0")
+    if 'priority' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN priority VARCHAR(12) NOT NULL DEFAULT 'normal'")
+    if 'snoozed_until' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN snoozed_until DATETIME NULL")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 VOICE_UPLOAD_DIR = Path(settings.media_upload_dir)
 VOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -186,6 +190,8 @@ class ContactPayload(BaseModel):
     tags: str | None = Field(default=None, max_length=500)
     blocked: bool | None = None
     opted_out: bool | None = None
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
+    snoozed_until: datetime | None = None
     bot_enabled: bool | None = None
     auto_reactions_enabled: bool | None = None
     delay_enabled: bool | None = None
@@ -758,6 +764,8 @@ def threads(req: Request, db: Session = Depends(get_db), limit: int = 100):
             "opted_out": bool(contact.opted_out) if contact else False,
             "bot_enabled": bool(contact.bot_enabled) if contact else True,
             "tags": contact.tags if contact else "",
+            "priority": contact.priority if contact else "normal",
+            "snoozed_until": contact.snoozed_until.isoformat() if contact and contact.snoozed_until else None,
             "unread_count": int(db.scalar(select(func.count(Message.id)).where(Message.user_id == message.user_id, Message.direction == "in", Message.id > (contact.last_read_message_id if contact else 0))) or 0),
         }
         for message, contact in rows
