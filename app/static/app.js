@@ -95,7 +95,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('message-filter').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-bot-enabled','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-bot-enabled','contact-auto-reactions','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
   await loadThreads();
@@ -176,6 +176,7 @@ async function loadContact(){
   $('contact-tags').value=contact.tags||'';
   $('contact-note').value=contact.note||'';
   $('contact-bot-enabled').checked=contact.bot_enabled!==false;
+  $('contact-auto-reactions').checked=contact.auto_reactions_enabled!==false;
   $('contact-blocked').checked=!!contact.blocked;
   $('contact-optout').checked=!!contact.opted_out;
   $('contact-delay-enabled').checked=!!contact.delay_enabled;
@@ -505,6 +506,7 @@ $('save-contact').onclick=async()=>{
     tags:$('contact-tags').value,
     note:$('contact-note').value,
     bot_enabled:$('contact-bot-enabled').checked,
+    auto_reactions_enabled:$('contact-auto-reactions').checked,
     blocked:$('contact-blocked').checked,
     opted_out:$('contact-optout').checked,
     delay_enabled:$('contact-delay-enabled').checked,
