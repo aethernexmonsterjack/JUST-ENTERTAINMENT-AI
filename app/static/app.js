@@ -61,7 +61,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   await loadThreads();
 }
@@ -296,6 +296,21 @@ $('test').onsubmit=async event=>{
     await load();
   }catch(error){$('chat').insertAdjacentHTML('beforeend','<p class="muted">'+safe(error.message)+'</p>')}
 };
+
+$('attachment-form').onsubmit=async event=>{
+  event.preventDefault();
+  if(!activeUser)return;
+  const url=$('attachment-url').value.trim();
+  if(!url)return;
+  const button=$('attachment-send');button.disabled=true;
+  try{
+    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/attachment',{method:'POST',body:JSON.stringify({media_type:$('attachment-type').value,media_url:url})});
+    $('attachment-url').value='';
+    await loadThread();await loadThreads();
+  }catch(error){showError(error)}
+  finally{button.disabled=false}
+};
+
 $('reply').onsubmit=async event=>{
   event.preventDefault();
   const text=$('reply-text').value.trim();if(!activeUser||!text)return;
