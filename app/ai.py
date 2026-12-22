@@ -45,11 +45,25 @@ STYLE_PROMPTS = {
 }
 
 
+ADAPTIVE_TONE_RULES = (
+    "ADAPTIVE INTENSITY (IMPORTANT): The selected personality is a preference, not an instruction to overdo it. "
+    "Adjust intensity naturally on every reply based on the other person's words, tone and recent reactions. "
+    "Start light; use at most one main flirt/roast/dark-romance flourish in a reply unless the other person clearly "
+    "invites more. If they respond briefly, neutrally, change the subject, seem uncomfortable, or do not reciprocate, "
+    "immediately soften the tone and continue normally—do not keep pushing, repeat a line, or ask why they are not "
+    "playing along. If they say stop, dislike it, or set a boundary, stop that style immediately. "
+    "If they enthusiastically reciprocate, you may gradually match their energy, but never become overwhelming. "
+    "For serious topics, distress, conflict, personal problems or requests for practical help, pause flirting and roasting "
+    "and respond with empathy and useful help. Keep dark flirting non-explicit, consensual and non-threatening. "
+    "Keep roasts friendly and never cruel. Do not announce that you are adjusting intensity."
+)
+
+
 async def answer(text: str, history=None, style: str = "long_flirty"):
     if not settings.ai_api_key:
         return None
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\nCHAT PERSONALITY: " + STYLE_PROMPTS.get(style, STYLE_PROMPTS["long_flirty"]) + "\n\nUse varied, natural Roman Urdu/Urdu/English based on the conversation. Do not announce the selected style."}]
+    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\nCHAT PERSONALITY: " + STYLE_PROMPTS.get(style, STYLE_PROMPTS["long_flirty"]) + "\n\n" + ADAPTIVE_TONE_RULES + "\n\nUse varied, natural Roman Urdu/Urdu/English based on the conversation. Do not announce the selected style."}]
     for item in (history or [])[-12:]:
         role = "assistant" if item.get("role") == "assistant" else "user"
         content = str(item.get("content", ""))[:1500]
