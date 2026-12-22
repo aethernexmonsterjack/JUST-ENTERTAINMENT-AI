@@ -105,7 +105,7 @@ async def transcribe_audio(data: bytes, filename: str = "voice.ogg", mime_type: 
             settings.ai_base_url.rstrip("/") + "/audio/transcriptions",
             headers={"Authorization": f"Bearer {settings.ai_api_key}"},
             data={"model": "whisper-1"},
-            files={"file": (filename, data, "application/octet-stream")},
+            files={"file": (filename, data, mime_type)},
         )
         response.raise_for_status()
         return response.json().get("text", "").strip() or "No speech detected."
