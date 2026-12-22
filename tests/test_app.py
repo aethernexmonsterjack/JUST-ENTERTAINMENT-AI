@@ -628,3 +628,42 @@ def test_contact_priority_rejects_unknown_values():
         authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
         response = authenticated.put("/api/contacts/priority-contact", json={"priority": "critical"})
         assert response.status_code == 422
+
+
+def test_bulk_contact_priority_and_snooze_actions():
+    from datetime import datetime, timezone
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact
+
+    with SessionLocal() as db:
+        db.add_all([Contact(user_id="batch-priority-a"), Contact(user_id="batch-priority-b")])
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["batch-priority-a", "batch-priority-b"], "action": "priority_urgent"
+        })
+        assert response.status_code == 200 and response.json()["updated"] == 2
+        response = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["batch-priority-a", "batch-priority-b"], "action": "snooze_24h"
+        })
+        assert response.status_code == 200
+
+    with SessionLocal() as db:
+        for user_id in ("batch-priority-a", "batch-priority-b"):
+            item = db.get(Contact, user_id)
+            assert item.priority == "urgent"
+            assert item.snoozed_until is not None
+            assert item.snoozed_until.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["batch-priority-a", "batch-priority-b"], "action": "unsnooze"
+        })
+        assert response.status_code == 200
+    with SessionLocal() as db:
+        assert db.get(Contact, "batch-priority-a").snoozed_until is None
