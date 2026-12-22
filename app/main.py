@@ -595,7 +595,7 @@ def current_admin_profile(req: Request):
 def change_own_admin_password(
     payload: AdminPasswordChangePayload,
     req: Request,
-    response,
+    response: __import__('fastapi').Response,
     db: Session = Depends(get_db),
 ):
     claims = admin(req, "read")
