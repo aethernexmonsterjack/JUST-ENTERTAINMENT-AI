@@ -57,6 +57,7 @@ class Contact(Base):
     delay_min_seconds: Mapped[int] = mapped_column(Integer, default=3)
     delay_max_seconds: Mapped[int] = mapped_column(Integer, default=12)
     memory_summary: Mapped[str] = mapped_column(Text, default="")
+    last_read_message_id: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
