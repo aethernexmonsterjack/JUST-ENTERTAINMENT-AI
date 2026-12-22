@@ -248,7 +248,7 @@ $('publish-form').onsubmit=async event=>{
   button.disabled=true;
   try{
     const mediaType=$('publish-type').value;
-    const mediaItems=mediaType==='CAROUSEL'?$('publish-items').value.split(/\\r?\\n/).map(line=>line.trim()).filter(Boolean).map(line=>{const split=line.indexOf('|');return split<0?{media_type:'IMAGE',media_url:line}:{media_type:line.slice(0,split).trim().toUpperCase(),media_url:line.slice(split+1).trim()}}):[];
+    const mediaItems=mediaType==='CAROUSEL'?$('publish-items').value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>{const split=line.indexOf('|');return split<0?{media_type:'IMAGE',media_url:line}:{media_type:line.slice(0,split).trim().toUpperCase(),media_url:line.slice(split+1).trim()}}):[];
     await api('/api/publishing/posts',{method:'POST',body:JSON.stringify({
       media_type:mediaType,
       media_url:mediaType==='CAROUSEL'?'':$('publish-url').value.trim(),
