@@ -46,7 +46,20 @@
 <section class="inbox-section">
   <div class="inbox-head"><div><h2>Instagram DM Inbox</h2><p class="muted">Search the complete local archive, manage conversations, media and per-contact automation.</p></div><div class="row-actions"><a class="button secondary" href="/api/export">Export full backup</a><label class="button secondary" for="backup-import-file">Import backup</label><input id="backup-import-file" type="file" accept="application/json,.json" hidden><button id="refresh" class="secondary">Refresh</button></div></div>
   <div class="inbox">
-    <aside><div class="inbox-label">CONVERSATIONS</div><input id="thread-search" class="thread-search" type="search" placeholder="Filter recent conversations…" autocomplete="off"><form id="archive-search-form" class="archive-search"><input id="archive-query" type="search" minlength="2" maxlength="200" placeholder="Search entire message history…" autocomplete="off"><button type="submit" class="secondary">Search archive</button></form><div id="archive-results" class="archive-results" aria-live="polite"></div><div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
+    <aside><div class="inbox-label">CONVERSATIONS</div><input id="thread-search" class="thread-search" type="search" placeholder="Filter recent conversations…" autocomplete="off"><form id="archive-search-form" class="archive-search"><input id="archive-query" type="search" minlength="2" maxlength="200" placeholder="Search entire message history…" autocomplete="off"><button type="submit" class="secondary">Search archive</button></form><div id="archive-results" class="archive-results" aria-live="polite"></div><div class="bulk-contact-tools">
+      <div class="bulk-contact-top"><strong>Bulk contact manager</strong><span id="bulk-selected-count">0 selected</span></div>
+      <label class="bulk-select-all"><input id="bulk-select-visible" type="checkbox"> Select visible conversations</label>
+      <select id="bulk-contact-filter" aria-label="Filter conversations for bulk selection">
+        <option value="all">All conversations</option><option value="unread">Unread</option><option value="blocked">Blocked</option><option value="opted_out">Opted out</option><option value="bot_off">Auto-replies OFF</option><option value="tagged">Tagged contacts</option>
+      </select>
+      <select id="bulk-contact-action" aria-label="Bulk contact action">
+        <option value="bot_on">Turn auto-replies ON</option><option value="bot_off">Turn auto-replies OFF</option><option value="reactions_on">Turn auto-reactions ON</option><option value="reactions_off">Turn auto-reactions OFF</option><option value="delay_on">Enable reply delay</option><option value="delay_off">Disable reply delay</option><option value="block">Block bot</option><option value="unblock">Unblock bot</option><option value="opt_out">Opt out</option><option value="allow_messages">Allow messages</option><option value="add_tag">Add tag</option><option value="remove_tag">Remove tag</option>
+      </select>
+      <input id="bulk-contact-tag" maxlength="40" placeholder="Tag (only for tag actions)" aria-label="Bulk tag">
+      <div class="bulk-contact-buttons"><button id="bulk-contact-apply" type="button">Apply to selected</button><button id="bulk-contact-clear" type="button" class="secondary">Clear</button></div>
+      <p class="muted">Local settings only. No Instagram message is sent.</p>
+    </div>
+    <div id="threads" class="threads"><p class="muted">Loading conversations…</p></div></aside>
     <div class="thread-view">
       <div id="thread-title" class="thread-title">Choose a conversation</div>
       <div class="thread-toolbar"><input id="message-search" type="search" placeholder="Find in this chat…" disabled><select id="message-filter" aria-label="Filter messages" disabled><option value="all">All messages</option><option value="pinned">Pinned only</option><option value="saved">Saved only</option></select><button id="thread-refresh" class="secondary" type="button" disabled>Refresh chat</button></div>
