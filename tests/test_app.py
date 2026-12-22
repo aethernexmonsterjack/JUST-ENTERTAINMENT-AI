@@ -667,3 +667,28 @@ def test_bulk_contact_priority_and_snooze_actions():
         assert response.status_code == 200
     with SessionLocal() as db:
         assert db.get(Contact, "batch-priority-a").snoozed_until is None
+
+
+def test_bulk_contact_read_and_unread_actions():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact, Message
+
+    with SessionLocal() as db:
+        db.add(Contact(user_id="batch-read-contact", last_read_message_id=0))
+        db.add(Message(user_id="batch-read-contact", direction="in", text="new message"))
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        read = authenticated.post("/api/contacts/bulk", json={"user_ids": ["batch-read-contact"], "action": "mark_read"})
+        assert read.status_code == 200
+        threads = authenticated.get("/api/threads").json()
+        item = next(row for row in threads if row["user"] == "batch-read-contact")
+        assert item["unread_count"] == 0
+        unread = authenticated.post("/api/contacts/bulk", json={"user_ids": ["batch-read-contact"], "action": "mark_unread"})
+        assert unread.status_code == 200
+        threads = authenticated.get("/api/threads").json()
+        item = next(row for row in threads if row["user"] == "batch-read-contact")
+        assert item["unread_count"] == 1
