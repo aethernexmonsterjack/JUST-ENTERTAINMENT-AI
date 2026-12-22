@@ -121,8 +121,8 @@ async function loadThreads(){
   const query=($('thread-search')?.value||'').trim().toLocaleLowerCase();
   const visible=threads.filter(item=>[item.user,item.display_name,item.last_message].some(value=>String(value||'').toLocaleLowerCase().includes(query)));
   const statusFilter=$('bulk-contact-filter')?.value||'all';
-  const filtered=visible.filter(item=>statusFilter==='all'||(statusFilter==='unread'&&item.unread_count>0)||(statusFilter==='blocked'&&item.blocked)||(statusFilter==='opted_out'&&item.opted_out)||(statusFilter==='bot_off'&&item.bot_enabled===false)||(statusFilter==='tagged'&&!!String(item.tags||'').trim()));
-  $('threads').innerHTML=filtered.length?filtered.map(item=>'<div class="thread-entry"><label class="thread-select" title="Select '+safe(item.display_name||item.user)+'"><input type="checkbox" data-select-contact="'+safe(item.user)+'" '+(selectedContacts.has(item.user)?'checked':'')+' aria-label="Select contact"></label><button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.unread_count?' · '+item.unread_count+' unread':'')+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+(item.bot_enabled===false?' · bot off':'')+'</small></button></div>').join(''):'<p class="muted">No conversations match this filter.</p>';
+  const filtered=visible.filter(item=>statusFilter==='all'||(statusFilter==='unread'&&item.unread_count>0)||(statusFilter==='blocked'&&item.blocked)||(statusFilter==='opted_out'&&item.opted_out)||(statusFilter==='bot_off'&&item.bot_enabled===false)||(statusFilter==='tagged'&&!!String(item.tags||'').trim())||(statusFilter==='high_priority'&&['high','urgent'].includes(item.priority))||(statusFilter==='urgent'&&item.priority==='urgent')||(statusFilter==='snoozed'&&!!item.snoozed_until&&new Date(item.snoozed_until)>new Date()));
+  $('threads').innerHTML=filtered.length?filtered.map(item=>'<div class="thread-entry"><label class="thread-select" title="Select '+safe(item.display_name||item.user)+'"><input type="checkbox" data-select-contact="'+safe(item.user)+'" '+(selectedContacts.has(item.user)?'checked':'')+' aria-label="Select contact"></label><button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.unread_count?' · '+item.unread_count+' unread':'')+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+(item.bot_enabled===false?' · bot off':'')+(item.priority&&item.priority!=='normal'?' · '+item.priority.toUpperCase():'')+(item.snoozed_until&&new Date(item.snoozed_until)>new Date()?' · snoozed':'')+'</small></button></div>').join(''):'<p class="muted">No conversations match this filter.</p>';
   document.querySelectorAll('[data-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.user));
   document.querySelectorAll('[data-select-contact]').forEach(input=>input.onchange=()=>{
     const id=input.dataset.selectContact;
@@ -137,7 +137,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('message-filter').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-bot-enabled','contact-auto-reactions','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-priority','contact-snooze-day','contact-unsnooze','contact-bot-enabled','contact-auto-reactions','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
   await loadThreads();
@@ -222,6 +222,9 @@ async function loadContact(){
   const contact=contacts.find(item=>item.user_id===activeUser)||{};
   $('contact-id').textContent=activeUser;
   $('contact-name').value=contact.display_name||'';
+  $('contact-priority').value=contact.priority||'normal';
+  $('contact-snooze-status').textContent=contact.snoozed_until?'Snoozed until '+time(contact.snoozed_until):'Not snoozed';
+  $('contact-unsnooze').disabled=!contact.snoozed_until;
   $('contact-tags').value=contact.tags||'';
   $('contact-note').value=contact.note||'';
   $('contact-bot-enabled').checked=contact.bot_enabled!==false;
@@ -612,10 +615,22 @@ $('reply').onsubmit=async event=>{
   }catch(error){showError(error)}
   finally{$('reply-send').disabled=false}
 };
+$('contact-snooze-day').onclick=async()=>{
+  if(!activeUser)return;
+  const until=new Date(Date.now()+24*60*60*1000).toISOString();
+  try{await api('/api/contacts/'+encodeURIComponent(activeUser),{method:'PUT',body:JSON.stringify({snoozed_until:until})});await loadContact();await loadThreads()}
+  catch(error){showError(error)}
+};
+$('contact-unsnooze').onclick=async()=>{
+  if(!activeUser)return;
+  try{await api('/api/contacts/'+encodeURIComponent(activeUser),{method:'PUT',body:JSON.stringify({snoozed_until:null})});await loadContact();await loadThreads()}
+  catch(error){showError(error)}
+};
 $('save-contact').onclick=async()=>{
   if(!activeUser)return;
   const payload={
     display_name:$('contact-name').value,
+    priority:$('contact-priority').value,
     tags:$('contact-tags').value,
     note:$('contact-note').value,
     bot_enabled:$('contact-bot-enabled').checked,
