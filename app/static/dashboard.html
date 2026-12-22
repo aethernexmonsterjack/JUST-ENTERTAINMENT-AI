@@ -104,14 +104,14 @@
     <article>
       <h3>Create a scheduled post</h3>
       <form id="publish-form" class="stack-form">
-        <select id="publish-type"><option value="IMAGE">Image post</option><option value="REELS">Reel</option><option value="CAROUSEL">Carousel · 2–20 items</option><option value="STORY_IMAGE">Story · Image</option><option value="STORY_VIDEO">Story · Video</option></select>
+        <select id="publish-type"><option value="IMAGE">Image post</option><option value="REELS">Reel</option><option value="CAROUSEL">Carousel · 2–10 items</option><option value="STORY_IMAGE">Story · Image</option><option value="STORY_VIDEO">Story · Video</option></select>
         <input id="publish-url" type="url" placeholder="Public HTTPS image / video URL" required maxlength="2000">
         <textarea id="publish-items" rows="5" placeholder="One item per line: IMAGE|https://... or VIDEO|https://..." maxlength="20000" hidden></textarea>
         <input id="publish-time" type="datetime-local" required>
         <textarea id="publish-caption" rows="4" placeholder="Caption, hashtags and mentions…" maxlength="2200"></textarea>
         <button>Schedule post</button>
       </form>
-      <p class="muted">Publishing uses Meta's media-container flow and checks the live rolling quota first. Carousel: 2–20 images/videos (no Reels as carousel items). Stories: business accounts only. Schedule is evaluated in your browser's local timezone.</p>
+      <p class="muted">Publishing uses Meta's media-container flow and checks the live rolling quota first. Carousel: 2–10 images/videos (no Reels as carousel items). Stories: Instagram Business accounts only. Schedule is evaluated in your browser's local timezone.</p>
     </article>
     <article>
       <h3>Scheduled queue</h3>
