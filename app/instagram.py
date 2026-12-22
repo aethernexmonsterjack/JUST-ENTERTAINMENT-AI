@@ -68,3 +68,24 @@ async def send_attachment(recipient: str, media_type: str, media_url: str) -> bo
     except httpx.HTTPError as exc:
         logger.warning("Instagram attachment request failed: %s", exc.__class__.__name__)
         return False
+
+
+async def send_reaction(recipient: str, message_id: str, emoji: str | None = None) -> bool:
+    """React to or remove a reaction from a specific Instagram DM message."""
+    if not settings.meta_access_token or not settings.instagram_account_id or not recipient or not message_id:
+        return False
+    url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
+    payload = {"message_id": message_id}
+    body = {"recipient": {"id": recipient}, "sender_action": "react" if emoji else "unreact", "payload": payload}
+    if emoji:
+        payload["reaction"] = emoji
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
+            response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_access_token}"}, json=body)
+            if not response.is_success:
+                logger.warning("Instagram reaction failed: status=%s body=%s", response.status_code, response.text[:500])
+                return False
+            return True
+    except httpx.HTTPError as exc:
+        logger.warning("Instagram reaction request failed: %s", exc.__class__.__name__)
+        return False
