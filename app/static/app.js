@@ -6,7 +6,7 @@ let replyToMessage=null;
 let messageCache=[];
 let typingIdleTimer=null;
 let typingRemoteTimer=null;
-let typingRemoteActive=false;
+let typingRemoteActive=false;\nlet voiceRecorder=null;\nlet voiceStream=null;\nlet voiceChunks=[];\nlet voiceBlob=null;\nlet voiceTimer=null;
 
 async function api(url,opts={}){
   const response=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});
@@ -90,7 +90,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('message-filter').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','attachment-url','attachment-send','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-bot-enabled','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-bot-enabled','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
   await loadThreads();
@@ -417,7 +417,54 @@ $('test').onsubmit=async event=>{
   }catch(error){$('chat').insertAdjacentHTML('beforeend','<p class="muted">'+safe(error.message)+'</p>')}
 };
 
-$('attachment-form').onsubmit=async event=>{
+async function stopVoiceRecording(){
+  if(voiceRecorder&&voiceRecorder.state!=='inactive')voiceRecorder.stop();
+}
+$('voice-record').onclick=async()=>{
+  if(!activeUser)return;
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){showError(new Error('Voice recording is not supported in this browser.'));return}
+  try{
+    voiceStream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const preferred=['audio/mp4','audio/webm;codecs=opus','audio/webm'];
+    const mimeType=preferred.find(type=>MediaRecorder.isTypeSupported(type));
+    voiceRecorder=mimeType?new MediaRecorder(voiceStream,{mimeType}):new MediaRecorder(voiceStream);
+    voiceChunks=[];voiceBlob=null;
+    voiceRecorder.ondataavailable=event=>{if(event.data?.size)voiceChunks.push(event.data)};
+    voiceRecorder.onstop=()=>{
+      clearTimeout(voiceTimer);voiceTimer=null;
+      voiceStream?.getTracks().forEach(track=>track.stop());voiceStream=null;
+      voiceBlob=new Blob(voiceChunks,{type:voiceRecorder.mimeType||'audio/webm'});
+      $('voice-preview').src=URL.createObjectURL(voiceBlob);
+      $('voice-preview').hidden=false;$('voice-send').hidden=false;$('voice-send').disabled=false;
+      $('voice-record').disabled=false;$('voice-stop').disabled=true;
+      $('voice-status').textContent='Preview ready · '+(voiceBlob.size/1024).toFixed(0)+' KB';
+    };
+    voiceRecorder.start(1000);
+    $('voice-record').disabled=true;$('voice-stop').disabled=false;$('voice-send').disabled=true;
+    $('voice-preview').hidden=true;$('voice-send').hidden=true;
+    $('voice-status').textContent='Recording… maximum 2 minutes';
+    voiceTimer=setTimeout(()=>stopVoiceRecording(),120000);
+  }catch(error){voiceStream?.getTracks().forEach(track=>track.stop());voiceStream=null;showError(error)}
+};
+$('voice-stop').onclick=()=>stopVoiceRecording();
+$('voice-send').onclick=async()=>{
+  if(!activeUser||!voiceBlob)return;
+  const button=$('voice-send');button.disabled=true;
+  try{
+    const form=new FormData();
+    const mime=voiceBlob.type.toLowerCase();
+    const ext=mime.includes('mp4')?'m4a':mime.includes('ogg')?'ogg':mime.includes('mpeg')?'mp3':mime.includes('wav')?'wav':'webm';
+    form.append('upload',voiceBlob,'voice-note.'+ext);
+    const response=await fetch('/api/conversations/'+encodeURIComponent(activeUser)+'/voice',{method:'POST',body:form});
+    if(!response.ok){let detail='HTTP '+response.status;try{const body=await response.json();detail=body.detail||detail}catch{}throw Error(detail)}
+    $('voice-preview').pause();$('voice-preview').removeAttribute('src');$('voice-preview').hidden=true;
+    $('voice-send').hidden=true;voiceBlob=null;voiceChunks=[];
+    $('voice-status').textContent='Voice note sent';
+    await loadThread();await loadThreads();await loadMedia();
+  }catch(error){showError(error)}
+  finally{button.disabled=false}
+};
+\n$('attachment-form').onsubmit=async event=>{
   event.preventDefault();
   if(!activeUser)return;
   const url=$('attachment-url').value.trim();
