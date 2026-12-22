@@ -89,7 +89,7 @@ async function loadThreads(){
 async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
-  $('message-search').disabled=false;$('thread-refresh').disabled=false;
+  $('message-search').disabled=false;$('message-filter').disabled=false;$('thread-refresh').disabled=false;
   ['reply-text','reply-send','attachment-url','attachment-send','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
@@ -129,7 +129,8 @@ async function loadThread(){
     const [messages]=await Promise.all([api('/api/conversations/'+encodeURIComponent(activeUser)),loadMedia()]);
     messageCache=messages;
     const query=($('message-search').value||'').trim().toLocaleLowerCase();
-    const visible=messages.filter(item=>!query||String(item.text||'').toLocaleLowerCase().includes(query));
+    const filter=$('message-filter')?.value||'all';
+    const visible=messages.filter(item=>(!query||String(item.text||'').toLocaleLowerCase().includes(query))&&(filter==='all'||!!item[filter]));
     $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button><button type="button" data-pin-message="'+item.id+'">'+(item.pinned?'Unpin':'Pin')+'</button><button type="button" data-save-message="'+item.id+'">'+(item.saved?'Unsave':'Save')+'</button><button type="button" data-forward-message="'+item.id+'">Forward</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
     document.querySelectorAll('[data-copy-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.copyMessage));if(item)navigator.clipboard?.writeText(item.text).catch(()=>showError(new Error('Clipboard unavailable')))});
     document.querySelectorAll('[data-reply-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.replyMessage));if(item){replyToMessage=item;$('reply-context').hidden=false;$('reply-context').innerHTML='<strong>Replying to '+safe(item.direction==='out'?'your message':'contact')+':</strong> '+safe(item.text.slice(0,180))+' <button type="button" id="clear-reply">×</button>';$('clear-reply').onclick=clearReply;$('reply-text').focus()}});
