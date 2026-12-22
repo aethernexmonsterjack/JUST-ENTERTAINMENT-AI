@@ -65,6 +65,7 @@
       </div>
       <div class="quick-strip"><span class="muted">QUICK REPLIES</span><div id="quick-reply-chips" class="quick-reply-chips"></div></div>
       <div id="reply-context" class="reply-context" hidden></div>
+      <form id="attachment-form" class="attachment-form"><select id="attachment-type" aria-label="Attachment type"><option value="image">Image URL</option><option value="video">Video URL</option><option value="audio">Audio / voice URL</option></select><input id="attachment-url" type="url" placeholder="Public HTTPS media URL" maxlength="2000" required disabled><button id="attachment-send" class="secondary" type="submit" disabled>Send media</button></form>
       <div class="composer-wrap"><div id="composer-count" class="composer-count">0 / 1500</div><form id="reply" class="composer"><textarea id="reply-text" placeholder="Write a reply…" autocomplete="off" maxlength="1500" rows="2" disabled></textarea><button id="reply-send" disabled>Send</button></form></div>
     </div>
   </div>
