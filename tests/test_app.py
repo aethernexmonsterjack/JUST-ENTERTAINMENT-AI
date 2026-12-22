@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.media import safe_media_url
-from app.meta_api import is_public_https_url
+from app.meta_api import MetaAPIError, graph_base, is_public_https_url
 from app.entertainment import reply
 
 client = TestClient(app)
@@ -49,3 +49,16 @@ def test_public_media_url_validation():
     assert not is_public_https_url("https://localhost/post.jpg")
     assert not is_public_https_url("https://127.0.0.1/private.jpg")
     assert not is_public_https_url("https://user:pass@example.com/private.jpg")
+
+
+def test_meta_graph_host_allowlist(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "meta_api_host", "graph.facebook.com")
+    assert graph_base().endswith("/" + settings.meta_graph_version)
+    monkeypatch.setattr(settings, "meta_api_host", "evil.example")
+    try:
+        graph_base()
+        assert False, "invalid graph host must be rejected"
+    except MetaAPIError:
+        pass
