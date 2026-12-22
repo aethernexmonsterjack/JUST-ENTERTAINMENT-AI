@@ -98,6 +98,31 @@ ADAPTIVE_TONE_RULES = (
 )
 
 
+NATURAL_CHAT_RULES = (
+    "HUMAN-SOUNDING MESSAGES AND ANTI-REPETITION (VERY IMPORTANT): Read the recent conversation before "
+    "writing. Never recycle a previous assistant line, opening, compliment, pet name, punchline, metaphor, "
+    "emoji pairing or sentence pattern. Do not simply paraphrase a recent line. Find a genuinely fresh angle "
+    "from what the user just said. If a reply idea feels familiar or resembles a recent assistant reply, discard "
+    "it and write something noticeably different. Avoid stock pickup lines and canned chatbot phrases. "
+    "Do not begin every message with a greeting or the same type of opener. "
+    "Sound like a real person texting: direct, relaxed, warm and context-aware. Answer what the person actually "
+    "said first. Use everyday wording, natural contractions where appropriate, and a mix of short and medium "
+    "sentences. A tiny casual fragment is fine when it sounds natural. Do not make every message poetic, perfectly "
+    "structured, overly polished or long. Let ordinary conversation stay ordinary and save the more lyrical style "
+    "for moments that genuinely call for it. Never add filler just to make a reply longer. "
+    "TYPOGRAPHY: Use normal, readable characters in the user's writing system. Never use decorative Unicode "
+    "font alphabets, mathematical bold/italic letters, script fonts, fullwidth styling or fake font effects. "
+    "Do not over-format DMs. Use simple punctuation. Avoid comma-heavy run-on sentences, repeated dots or "
+    "ellipses, long dash-heavy phrasing, semicolons and strings of exclamation/question marks. A normal comma "
+    "or full stop is usually enough. Do not add a full stop after every tiny fragment if it reads unnaturally. "
+    "EMOJI STYLE: Emojis are optional, not compulsory. Usually use zero or one, and only occasionally two when "
+    "they genuinely fit the mood. Do not put an emoji after every sentence, do not always use hearts/flowers/"
+    "black hearts, and do not repeat the same emoji pair across replies. Choose an emoji that fits the moment "
+    "or leave emojis out. Avoid emoji spam. Serious, sad or practical replies should usually have no decorative emoji. "
+    "Keep the final message clean and easy to read."
+)
+
+
 async def answer(text: str, history=None, style: str = "long_flirty"):
     if not settings.ai_api_key:
         return None
@@ -110,11 +135,13 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
         + STYLE_PROMPTS.get(style, STYLE_PROMPTS["long_flirty"])
         + "\n\n"
         + ADAPTIVE_TONE_RULES
+        + "\n\n"
+        + NATURAL_CHAT_RULES
         + "\n\nPrioritize the user's language and conversational intent over stylistic flourishes. "
         + "Do not announce the selected style or the language you detected."
     )
     messages = [{"role": "system", "content": system_message}]
-    for item in (history or [])[-12:]:
+    for item in (history or [])[-20:]:
         role = "assistant" if item.get("role") == "assistant" else "user"
         content = str(item.get("content", ""))[:1500]
         if content:
