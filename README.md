@@ -168,3 +168,9 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Snooze a conversation for 24 hours or unsnooze it manually; the deadline is stored in the local database.
 - Inbox filters include High priority, Urgent and currently Snoozed conversations. Priority and snooze state appear on conversation rows.
 - Snooze is an inbox organization feature only; it does not send a message, block a user, or change Meta delivery permissions. Existing contacts are migrated with Normal priority and no snooze deadline.
+
+
+## Saved inbox views and advanced bulk triage
+- Save up to 30 named inbox views in the browser, including the current conversation search and inbox filter. Views are local to that browser and do not sync between devices or admins.
+- Bulk contact manager can set Low, Normal, High or Urgent priority for up to 100 contacts, snooze selected conversations for 24 hours, or unsnooze them in one confirmed batch.
+- These bulk triage operations update local inbox metadata only; they do not send DMs or change Instagram permissions.
