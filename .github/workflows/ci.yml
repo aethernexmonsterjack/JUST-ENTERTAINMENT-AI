@@ -10,23 +10,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: Fetch source with SHA-256 Git object format
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          git init --object-format=sha256 .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            REF="refs/pull/${PR_NUMBER}/head"
-          else
-            REF="refs/heads/main"
-          fi
-          git -c protocol.version=2 fetch --no-tags --depth=1 origin "$REF"
-          git checkout -B main FETCH_HEAD
-          git config --unset-all http.https://github.com/.extraheader
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
