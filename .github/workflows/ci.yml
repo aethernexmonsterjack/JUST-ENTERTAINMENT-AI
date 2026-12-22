@@ -28,4 +28,4 @@ jobs:
           test -f app/__init__.py
           test -f app/main.py
       - run: python -m compileall -q app tests
-      - run: pytest -q
+      - run: python -m pytest -q
