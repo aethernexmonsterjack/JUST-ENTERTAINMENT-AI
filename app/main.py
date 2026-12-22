@@ -81,6 +81,10 @@ class ControlPayload(BaseModel):
     human_takeover: bool | None = None
 
 
+class ChatStylePayload(BaseModel):
+    style: Literal["long_flirty", "dark_flirty", "roast", "sigma_aura", "mixed", "friendly"]
+
+
 class MessagePayload(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
 
@@ -245,7 +249,8 @@ async def make_reply(db: Session, user_id: str, text: str):
     history = thread_messages(db, user_id, limit=13)
     if history and history[-1].direction == "in" and history[-1].text == text:
         history = history[:-1]
-    return await answer(text, ai_history(history[-12:])) or (
+    style = setting(db, "chat_style", "long_flirty")
+    return await answer(text, ai_history(history[-12:]), style=style) or (
         "😎 Main yahan hoon! /help likho ya apna sawal poochho."
     )
 
@@ -393,6 +398,21 @@ def controls(payload: ControlPayload, req: Request, db: Session = Depends(get_db
         save_setting(db, key, "true" if value else "false")
     audit(db, "bot_controls_updated", json.dumps(values))
     return {"ok": True, **values}
+
+
+@app.get("/api/chat-style")
+def get_chat_style(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    return {"style": setting(db, "chat_style", "long_flirty")}
+
+
+@app.post("/api/chat-style")
+def set_chat_style(payload: ChatStylePayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    save_setting(db, "chat_style", payload.style)
+    audit(db, "chat_personality_updated", payload.style)
+    return {"ok": True, "style": payload.style}
 
 
 @app.get("/api/threads")
