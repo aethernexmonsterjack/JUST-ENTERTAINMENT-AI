@@ -123,3 +123,7 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Voice files are stored under `MEDIA_UPLOAD_DIR` (default `./data/uploads`) and exposed through unguessable 128-bit media tokens so Meta can fetch them without an admin login. Keep this directory on persistent storage and protect it from public directory listing.
 - Set `PUBLIC_BASE_URL` to the externally reachable HTTPS origin behind a reverse proxy or custom domain; when blank, the app derives the URL from the incoming request. The app must be reachable over public HTTPS for Meta to fetch a recorded voice note. Meta may reject particular codecs, recipients or sends outside the allowed messaging window; successful delivery is only shown after Meta accepts the request. Browser microphone permission and a secure context are required.
 - Configure a persistent Railway volume or equivalent and set `MEDIA_UPLOAD_DIR` to a path on that volume before using recorded voice notes in production. This feature does not bypass Meta permissions or guarantee transcription of outbound audio.
+
+
+## Independent per-contact reaction automation
+- Each contact has a separate `Automatic emoji reactions ON` switch. Turning it off prevents automatic reactions for that contact while leaving AI auto-replies untouched. The setting defaults ON for existing and new contacts; global bot pause, human takeover, block and opt-out still override it.
