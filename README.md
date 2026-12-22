@@ -90,3 +90,11 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - The admin inbox stores a persistent per-contact memory note in the existing local database. Add preferences, conversation context and boundaries in the contact's Long-term chat memory field; it is included in AI context, while private admin notes are not.
 - AI conversation context now includes up to the latest 60 stored messages plus the saved memory note. This uses the existing SQLite database and does not require a separate paid memory service. Keep the database on persistent storage and back it up; deleting the database removes this local history.
 - Reply timing is a natural pacing feature, not a guarantee of human presence. Respect Instagram messaging windows and recipient preferences.
+
+
+## Chat typing, emoji and stickers
+- Instagram bot replies send best-effort typing_on / typing_off sender actions around AI generation and any configured per-contact reply delay. Whether recipients see the indicator depends on Meta account and API support.
+- Admin inbox includes an animated local typing preview and best-effort remote typing actions while the admin composes a reply. Typing events are ephemeral and are not stored as chat messages.
+- Emoji picker includes grouped faces, love, gestures and aesthetic emoji; choosing one inserts it into the message composer.
+- Built-in text-sticker packs provide quick expressive sticker-style messages. Admins can also send a publicly reachable HTTPS image/GIF URL as an image attachment; actual animation and rendering depend on Instagram/Meta media support and URL compatibility.
+- Built-in packs need no paid third-party sticker service.
