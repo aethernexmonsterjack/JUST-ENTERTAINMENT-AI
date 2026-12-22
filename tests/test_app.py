@@ -692,3 +692,32 @@ def test_bulk_contact_read_and_unread_actions():
         threads = authenticated.get("/api/threads").json()
         item = next(row for row in threads if row["user"] == "batch-read-contact")
         assert item["unread_count"] == 1
+
+
+def test_contact_follow_up_reminder_persists_and_is_exposed():
+    from datetime import datetime, timedelta, timezone
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact, Message
+
+    due = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    with SessionLocal() as db:
+        db.add(Contact(user_id="follow-up-contact"))
+        db.add(Message(user_id="follow-up-contact", direction="in", text="Please call me"))
+        db.commit()
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.put("/api/contacts/follow-up-contact", json={"follow_up_at": due})
+        assert response.status_code == 200
+        threads = authenticated.get("/api/threads").json()
+        item = next(row for row in threads if row["user"] == "follow-up-contact")
+        assert item["follow_up_at"] is not None
+    with SessionLocal() as db:
+        assert db.get(Contact, "follow-up-contact").follow_up_at is not None
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.put("/api/contacts/follow-up-contact", json={"follow_up_at": None})
+        assert response.status_code == 200
+    with SessionLocal() as db:
+        assert db.get(Contact, "follow-up-contact").follow_up_at is None
