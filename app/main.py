@@ -85,6 +85,8 @@ with engine.begin() as connection:
     contact_columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('contacts')}
     if 'bot_enabled' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN bot_enabled BOOLEAN NOT NULL DEFAULT 1")
+    if 'auto_reactions_enabled' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN auto_reactions_enabled BOOLEAN NOT NULL DEFAULT 1")
     if 'delay_enabled' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_enabled BOOLEAN NOT NULL DEFAULT 0")
     if 'delay_min_seconds' not in contact_columns:
@@ -152,6 +154,7 @@ class ContactPayload(BaseModel):
     blocked: bool | None = None
     opted_out: bool | None = None
     bot_enabled: bool | None = None
+    auto_reactions_enabled: bool | None = None
     delay_enabled: bool | None = None
     delay_min_seconds: int | None = Field(default=None, ge=0, le=120)
     delay_max_seconds: int | None = Field(default=None, ge=0, le=120)
@@ -824,6 +827,7 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
             "blocked": item.blocked,
             "opted_out": item.opted_out,
             "bot_enabled": item.bot_enabled,
+            "auto_reactions_enabled": item.auto_reactions_enabled,
             "delay_enabled": item.delay_enabled,
             "delay_min_seconds": item.delay_min_seconds,
             "delay_max_seconds": item.delay_max_seconds,
@@ -1240,7 +1244,7 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             db.commit()
 
             auto_reaction = choose_message_reaction(text)
-            reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out and contact.bot_enabled)
+            reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out and contact.bot_enabled and contact.auto_reactions_enabled)
             if reaction_automation_enabled and auto_reaction and message.get("mid"):
                 try:
                     if await send_reaction(sender, str(message["mid"]), auto_reaction):
