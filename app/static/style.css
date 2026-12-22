@@ -116,3 +116,9 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 @media(max-width:760px){.thread-toolbar{flex-direction:column;align-items:stretch}.thread-toolbar button{width:100%}.composer textarea{font-size:16px}}
 
 .attachment-form{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:7px;margin:10px 0}.attachment-form button{white-space:nowrap}.attachment-form select,.attachment-form input{min-width:0}@media(max-width:760px){.attachment-form{grid-template-columns:1fr}.attachment-form button{width:100%}}
+
+.chat-personality{display:grid;grid-template-columns:170px minmax(0,1fr);align-items:center;gap:9px;margin:12px 0;padding:12px;background:#120e1a;border:1px solid #ffffff18;border-radius:10px}
+.chat-personality label{font-size:10px;letter-spacing:.8px;color:#cdb6e5;font-weight:800}
+.chat-personality span{grid-column:2;font-size:11px}
+.chat-personality select{min-width:0}
+@media(max-width:760px){.chat-personality{grid-template-columns:1fr}.chat-personality span{grid-column:1}}
