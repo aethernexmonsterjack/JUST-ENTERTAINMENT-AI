@@ -129,14 +129,24 @@ async function loadThread(){
     messageCache=messages;
     const query=($('message-search').value||'').trim().toLocaleLowerCase();
     const visible=messages.filter(item=>!query||String(item.text||'').toLocaleLowerCase().includes(query));
-    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
+    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button><button type="button" data-pin-message="'+item.id+'">'+(item.pinned?'Unpin':'Pin')+'</button><button type="button" data-save-message="'+item.id+'">'+(item.saved?'Unsave':'Save')+'</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
     document.querySelectorAll('[data-copy-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.copyMessage));if(item)navigator.clipboard?.writeText(item.text).catch(()=>showError(new Error('Clipboard unavailable')))});
     document.querySelectorAll('[data-reply-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.replyMessage));if(item){replyToMessage=item;$('reply-context').hidden=false;$('reply-context').innerHTML='<strong>Replying to '+safe(item.direction==='out'?'your message':'contact')+':</strong> '+safe(item.text.slice(0,180))+' <button type="button" id="clear-reply">×</button>';$('clear-reply').onclick=clearReply;$('reply-text').focus()}});
+    document.querySelectorAll('[data-pin-message]').forEach(button=>button.onclick=()=>toggleMessageFlag(button.dataset.pinMessage,'pinned'));
+    document.querySelectorAll('[data-save-message]').forEach(button=>button.onclick=()=>toggleMessageFlag(button.dataset.saveMessage,'saved'));
     renderReactionPickers();
     renderEmojiAndStickers();
     document.querySelectorAll('[data-react-message]').forEach(button=>{if(!button.onclick)button.onclick=()=>sendMessageReaction(button)});
     $('thread').scrollTop=$('thread').scrollHeight;
   }catch(error){$('thread').textContent=error.message}
+}
+async function toggleMessageFlag(messageId,flag){
+  const item=messageCache.find(message=>message.id===Number(messageId));if(!item)return;
+  const next=!item[flag];
+  try{
+    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/messages/'+item.id+'/flags',{method:'PUT',body:JSON.stringify({[flag]:next})});
+    item[flag]=next;await loadThread();
+  }catch(error){showError(error)}
 }
 async function clearReply(){replyToMessage=null;$('reply-context').hidden=true;$('reply-context').textContent=''}
 async function loadContact(){
