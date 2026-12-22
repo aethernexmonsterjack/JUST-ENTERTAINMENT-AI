@@ -212,6 +212,27 @@ async function loadComments(mediaId){
 }
 
 
+$('creator-form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=$('creator-generate');
+  button.disabled=true;
+  button.textContent='Generating…';
+  $('creator-output').innerHTML='<p class="muted">Creating content…</p>';
+  try{
+    const result=await api('/api/ai/creator-assistant',{method:'POST',body:JSON.stringify({
+      task:$('creator-task').value,
+      tone:$('creator-tone').value,
+      brief:$('creator-brief').value
+    })});
+    $('creator-output').innerHTML='<pre>'+safe(result.content)+'</pre><button type="button" id="copy-creator-content" class="secondary">Copy content</button>';
+    $('copy-creator-content').onclick=()=>navigator.clipboard?.writeText(result.content).then(()=>alert('Creator content copied')).catch(()=>showError(new Error('Clipboard unavailable')));
+  }catch(error){
+    $('creator-output').innerHTML='<p class="error-text">'+safe(error.message)+'</p>';
+  }finally{
+    button.disabled=false;
+    button.textContent='Generate creator content';
+  }
+};
 $('publish-type').onchange=()=>{
   const carousel=$('publish-type').value==='CAROUSEL';
   $('publish-url').hidden=carousel;
