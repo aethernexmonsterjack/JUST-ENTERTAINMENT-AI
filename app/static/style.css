@@ -197,3 +197,5 @@ select{background:#100c18;border:1px solid #ffffff25;border-radius:9px;color:whi
 .message-select{display:flex;align-items:center;padding:0 3px}
 .message-select input{width:15px;height:15px}
 @media(max-width:760px){.bulk-message-tools{align-items:stretch}.bulk-message-tools>*{flex:1}.bulk-message-tools select{width:100%}}
+
+.snooze-controls{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.snooze-controls button{font-size:11px;padding:7px 9px}.snooze-controls small{flex-basis:100%}
