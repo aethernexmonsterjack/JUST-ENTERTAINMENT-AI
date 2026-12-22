@@ -97,7 +97,10 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN chat_style VARCHAR(32) NOT NULL DEFAULT 'global'")
     if 'last_read_message_id' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN last_read_message_id INTEGER NOT NULL DEFAULT 0")
-app.mount("/static", StaticFiles(directory="app/static"), name="static")\nVOICE_UPLOAD_DIR = Path(settings.media_upload_dir)\nVOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)\nVOICE_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+VOICE_UPLOAD_DIR = Path(settings.media_upload_dir)
+VOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+VOICE_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
 LOGIN_WINDOW_SECONDS = 300
@@ -611,9 +614,12 @@ async def forward_conversation_message(user_id: str, message_id: int, payload: F
         raise HTTPException(status_code=409, detail="The destination contact is blocked or opted out.")
     if not settings.meta_access_token or not settings.instagram_account_id:
         raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
-    forwarded = "↪ Forwarded message:\n" + source.text
+    forwarded = "↪ Forwarded message:
+" + source.text
     if payload.note.strip():
-        forwarded = payload.note.strip()[:500] + "\n\n" + forwarded
+        forwarded = payload.note.strip()[:500] + "
+
+" + forwarded
     if not await send_text(recipient_id, forwarded[:1500]):
         raise HTTPException(status_code=502, detail="Meta did not accept the forwarded text. Check permissions and messaging window.")
     db.add(Message(user_id=recipient_id, direction="out", text=forwarded[:1500]))
@@ -959,9 +965,12 @@ async def ai_creator_assistant(payload: CreatorAssistantPayload, req: Request):
         "content_calendar": "Create a practical 7-day Instagram content calendar with format, topic, hook and suggested CTA for each day.",
     }
     prompt = (
-        "Creator task: " + task_instructions[payload.task] + "\n"
-        + "Brand brief / topic: " + payload.brief.strip() + "\n"
-        + "Tone: " + payload.tone + ".\n"
+        "Creator task: " + task_instructions[payload.task] + "
+"
+        + "Brand brief / topic: " + payload.brief.strip() + "
+"
+        + "Tone: " + payload.tone + ".
+"
         + "Write original platform-appropriate content. Do not claim guaranteed views, followers or sales. "
         + "Avoid misleading engagement bait. Match the brief's language; if the brief is Roman Urdu, respond in Roman Urdu."
     )
@@ -1226,7 +1235,9 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
 
             incoming = text or "User sent media."
             if descriptions:
-                incoming += "\n" + "\n".join(descriptions)
+                incoming += "
+" + "
+".join(descriptions)
             db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
             db.add(ProcessedWebhookEvent(event_id=event_id))
             db.commit()
