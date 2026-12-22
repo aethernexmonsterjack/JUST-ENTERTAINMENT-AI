@@ -5,13 +5,16 @@ import hmac
 import json
 import logging
 import random
+import re
 import time
+import uuid
+import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
@@ -24,7 +27,7 @@ from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
 from app.instagram import send_attachment, send_reaction, send_text, send_typing_action
-from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio
+from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio, voice_extension_for_mime
 from app.meta_api import (
     MetaAPIError,
     get_account_insights,
@@ -94,7 +97,7 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN chat_style VARCHAR(32) NOT NULL DEFAULT 'global'")
     if 'last_read_message_id' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN last_read_message_id INTEGER NOT NULL DEFAULT 0")
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.mount("/static", StaticFiles(directory="app/static"), name="static")\nVOICE_UPLOAD_DIR = Path(settings.media_upload_dir)\nVOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)\nVOICE_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
 LOGIN_WINDOW_SECONDS = 300
@@ -659,6 +662,64 @@ async def react_to_message(user_id: str, message_id: int, payload: ReactionPaylo
     db.commit()
     audit(db, "message_reaction_removed" if not emoji else "message_reaction_sent", user_id + ":" + str(message.id))
     return {"ok": True, "reaction": message.reaction}
+
+@app.get("/media/{token}")
+def public_uploaded_media(token: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise HTTPException(status_code=404, detail="Media not found")
+    matches = list(VOICE_UPLOAD_DIR.glob(token + ".*"))
+    if not matches or not matches[0].is_file():
+        raise HTTPException(status_code=404, detail="Media not found")
+    path = matches[0]
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+@app.post("/api/conversations/{user_id}/voice")
+async def send_recorded_voice(
+    user_id: str,
+    req: Request,
+    upload: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    admin(req)
+    protect_browser(req)
+    contact = db.get(Contact, user_id)
+    if contact and (contact.blocked or contact.opted_out):
+        raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
+    if not settings.meta_access_token or not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
+    extension = voice_extension_for_mime(upload.content_type or "")
+    if not extension:
+        raise HTTPException(status_code=415, detail="Unsupported audio format. Record as MP4, WebM, OGG, MP3 or WAV.")
+    chunks = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > VOICE_UPLOAD_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Voice note exceeds the 20 MB limit.")
+        chunks.append(chunk)
+    if not total:
+        raise HTTPException(status_code=400, detail="Voice note is empty.")
+    token = uuid.uuid4().hex
+    path = VOICE_UPLOAD_DIR / (token + extension)
+    path.write_bytes(b"".join(chunks))
+    media_url = str(req.base_url).rstrip("/") + "/media/" + token
+    if not is_public_https_url(media_url):
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=503, detail="Voice sending requires this app to have a public HTTPS URL.")
+    sent = await send_attachment(user_id, "audio", media_url)
+    if not sent:
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=502, detail="Meta did not accept this audio format or URL. Try a supported audio format and check messaging permissions.")
+    db.add(Message(user_id=user_id, direction="out", text="[AUDIO attachment] " + media_url))
+    db.commit()
+    audit(db, "manual_voice_note_sent", user_id + ":" + extension)
+    return {"ok": True, "media_url": media_url}
+
 
 @app.post("/api/conversations/{user_id}/attachment")
 async def send_conversation_attachment(
