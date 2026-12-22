@@ -180,7 +180,7 @@ class BulkMessageFlagsPayload(BaseModel):
 
 class BulkContactActionPayload(BaseModel):
     user_ids: list[str] = Field(min_length=1, max_length=100)
-    action: Literal["bot_on", "bot_off", "reactions_on", "reactions_off", "delay_on", "delay_off", "block", "unblock", "opt_out", "allow_messages", "add_tag", "remove_tag", "priority_low", "priority_normal", "priority_high", "priority_urgent", "snooze_24h", "unsnooze"]
+    action: Literal["bot_on", "bot_off", "reactions_on", "reactions_off", "delay_on", "delay_off", "block", "unblock", "opt_out", "allow_messages", "add_tag", "remove_tag", "priority_low", "priority_normal", "priority_high", "priority_urgent", "snooze_24h", "unsnooze", "mark_read", "mark_unread"]
     tag: str | None = Field(default=None, min_length=1, max_length=40)
 
 
@@ -1155,6 +1155,10 @@ def bulk_contact_action(payload: BulkContactActionPayload, req: Request, db: Ses
             item.snoozed_until = datetime.now(timezone.utc).replace(microsecond=0) + __import__("datetime").timedelta(hours=24)
         elif action == "unsnooze":
             item.snoozed_until = None
+        elif action == "mark_read":
+            item.last_read_message_id = db.scalar(select(func.max(Message.id)).where(Message.user_id == item.user_id)) or 0
+        elif action == "mark_unread":
+            item.last_read_message_id = 0
     db.commit()
     audit(db, "bulk_contact_action", json.dumps({"action": payload.action, "tag": payload.tag, "count": len(contacts), "user_ids": user_ids[:100]}))
     return {"ok": True, "action": payload.action, "updated": len(contacts), "user_ids": user_ids}
