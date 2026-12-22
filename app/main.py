@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,6 +13,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
+from typing import Literal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +23,16 @@ from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
 from app.instagram import send_text
 from app.media import download_media, inspect_image, inspect_video, safe_media_url, transcribe_audio
+from app.meta_api import (
+    MetaAPIError,
+    get_account_insights,
+    is_public_https_url,
+    list_media_comments,
+    list_recent_media,
+    publish_image_or_reel,
+    reply_to_comment,
+)
+from app.scheduler import scheduler_loop
 from app.models import (
     AuditEvent,
     Contact,
@@ -29,12 +42,29 @@ from app.models import (
     ProcessedWebhookEvent,
     QuickReply,
     Setting,
+    ScheduledPost,
 )
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title=settings.app_name, version="2.0.0")
 Base.metadata.create_all(bind=engine)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+
+@app.on_event("startup")
+async def start_post_scheduler():
+    app.state.post_scheduler_task = asyncio.create_task(scheduler_loop())
+
+
+@app.on_event("shutdown")
+async def stop_post_scheduler():
+    task = getattr(app.state, "post_scheduler_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 signer = URLSafeTimedSerializer(settings.secret_key, salt="je-admin-session")
 LOGIN_WINDOW_SECONDS = 300
@@ -70,6 +100,13 @@ class FAQPayload(BaseModel):
     enabled: bool = True
 
 
+class ScheduledPostPayload(BaseModel):
+    media_type: Literal["IMAGE", "REELS"]
+    media_url: str = Field(min_length=12, max_length=2000)
+    caption: str = Field(default="", max_length=2200)
+    scheduled_for: datetime
+
+
 def config_issues():
     issues = []
     if settings.environment.lower() == "production":
@@ -85,6 +122,8 @@ def config_issues():
             issues.append("Set INSTAGRAM_ACCOUNT_ID for the professional Instagram account.")
         if not settings.meta_verify_token or settings.meta_verify_token == "change-this-token":
             issues.append("Set a private META_VERIFY_TOKEN.")
+        if settings.meta_api_host not in {"graph.facebook.com", "graph.instagram.com"}:
+            issues.append("META_API_HOST must be graph.facebook.com or graph.instagram.com.")
     return issues
 
 
@@ -312,10 +351,13 @@ def setup_checklist(req: Request):
             {"key": "app_secret", "label": "Meta app secret for webhook signatures", "configured": bool(settings.meta_app_secret)},
             {"key": "verify_token", "label": "Private webhook verify token", "configured": bool(settings.meta_verify_token and settings.meta_verify_token != "change-this-token")},
             {"key": "ai_key", "label": "AI provider API key", "configured": bool(settings.ai_api_key)},
+            {"key": "api_host", "label": "Meta Graph API host (" + settings.meta_api_host + ")", "configured": settings.meta_api_host in {"graph.facebook.com", "graph.instagram.com"}},
             {"key": "admin_password", "label": "Non-default admin password", "configured": settings.admin_password != "change-this-password"},
         ],
         "webhook_url": str(req.base_url).rstrip("/") + "/webhooks/instagram",
-        "permissions_note": "Only request Meta permissions approved for your app and account. This app cannot grant permissions itself.",
+        "graph_version": settings.meta_graph_version,
+        "api_host": settings.meta_api_host,
+        "permissions_note": "Facebook Login integration: instagram_basic, instagram_manage_messages, pages_manage_metadata, pages_read_engagement; add instagram_content_publish for publishing, instagram_manage_comments for comments and instagram_manage_insights for insights. Permissions and access level must be approved by Meta. This app cannot grant permissions itself.",
     }
 
 
@@ -566,6 +608,130 @@ def activity(req: Request, db: Session = Depends(get_db), limit: int = 100):
         {"id": row.id, "action": row.action, "details": row.details, "time": row.created_at.isoformat() if row.created_at else ""}
         for row in rows
     ]
+
+
+
+def serialize_scheduled_post(item: ScheduledPost):
+    return {
+        "id": item.id,
+        "media_type": item.media_type,
+        "media_url": item.media_url,
+        "caption": item.caption,
+        "scheduled_for": item.scheduled_for.isoformat() if item.scheduled_for else "",
+        "status": item.status,
+        "container_id": item.container_id,
+        "published_media_id": item.published_media_id,
+        "permalink": item.permalink,
+        "error": item.error,
+        "created_at": item.created_at.isoformat() if item.created_at else "",
+    }
+
+
+@app.get("/api/publishing/posts")
+def publishing_posts(req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    items = db.scalars(select(ScheduledPost).order_by(ScheduledPost.scheduled_for.desc()).limit(100)).all()
+    return [serialize_scheduled_post(item) for item in items]
+
+
+@app.post("/api/publishing/posts")
+def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    if not is_public_https_url(payload.media_url):
+        raise HTTPException(status_code=422, detail="Media URL must be a public HTTPS URL.")
+    if payload.scheduled_for.tzinfo is None:
+        raise HTTPException(status_code=422, detail="Schedule time must include a timezone.")
+    scheduled = payload.scheduled_for.astimezone(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if scheduled < now.replace(second=0, microsecond=0) or (scheduled - now).total_seconds() < 60:
+        raise HTTPException(status_code=422, detail="Choose a time at least one minute in the future.")
+    item = ScheduledPost(
+        media_type=payload.media_type,
+        media_url=payload.media_url,
+        caption=payload.caption.strip(),
+        scheduled_for=scheduled,
+        status="scheduled",
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    audit(db, "post_scheduled", f"{item.id}:{item.media_type}:{item.scheduled_for.isoformat()}")
+    return serialize_scheduled_post(item)
+
+
+@app.post("/api/publishing/posts/{post_id}/publish-now")
+def publish_post_now(post_id: int, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    item = db.get(ScheduledPost, post_id)
+    if not item or item.status != "scheduled":
+        raise HTTPException(status_code=404, detail="Scheduled post not found or no longer pending.")
+    item.scheduled_for = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    audit(db, "post_publish_now_requested", str(post_id))
+    return {"ok": True, "status": "queued"}
+
+
+@app.delete("/api/publishing/posts/{post_id}")
+def cancel_scheduled_post(post_id: int, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    item = db.get(ScheduledPost, post_id)
+    if not item or item.status != "scheduled":
+        raise HTTPException(status_code=409, detail="Only pending scheduled posts can be cancelled.")
+    item.status = "cancelled"
+    db.commit()
+    audit(db, "post_cancelled", str(post_id))
+    return {"ok": True}
+
+
+@app.get("/api/instagram/insights")
+async def instagram_insights(
+    req: Request,
+    metrics: str = "reach,follower_count,profile_views,accounts_engaged,total_interactions",
+    period: str = "day",
+):
+    admin(req)
+    if not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="INSTAGRAM_ACCOUNT_ID is not configured.")
+    try:
+        result = await get_account_insights([value.strip() for value in metrics.split(",")], period)
+        return result
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/instagram/media")
+async def instagram_media(req: Request, limit: int = 20):
+    admin(req)
+    if not settings.instagram_account_id:
+        raise HTTPException(status_code=503, detail="INSTAGRAM_ACCOUNT_ID is not configured.")
+    try:
+        return await list_recent_media(limit)
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/instagram/media/{media_id}/comments")
+async def instagram_media_comments(media_id: str, req: Request, limit: int = 50):
+    admin(req)
+    try:
+        return await list_media_comments(media_id, limit)
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/instagram/comments/{comment_id}/reply")
+async def instagram_comment_reply(comment_id: str, payload: MessagePayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    try:
+        result = await reply_to_comment(comment_id, payload.message)
+        audit(db, "instagram_comment_reply", comment_id)
+        return {"ok": True, "result": result}
+    except MetaAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.get("/webhooks/instagram")
