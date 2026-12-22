@@ -83,7 +83,7 @@ async function loadThreads(){
   allThreads=threads;
   const query=($('thread-search')?.value||'').trim().toLocaleLowerCase();
   const visible=threads.filter(item=>[item.user,item.display_name,item.last_message].some(value=>String(value||'').toLocaleLowerCase().includes(query)));
-  $('threads').innerHTML=visible.length?visible.map(item=>'<button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+'</small></button>').join(''):'<p class="muted">No Instagram conversations yet.</p>';
+  $('threads').innerHTML=visible.length?visible.map(item=>'<button class="thread-item '+(activeUser===item.user?'selected':'')+'" data-user="'+safe(item.user)+'"><strong>'+safe(item.display_name||item.user)+'</strong><span>'+safe(item.last_message)+'</span><small>'+safe(time(item.time))+(item.unread_count?' · '+item.unread_count+' unread':'')+(item.blocked?' · blocked':item.opted_out?' · opted out':'')+'</small></button>').join(''):'<p class="muted">No Instagram conversations yet.</p>';
   document.querySelectorAll('[data-user]').forEach(button=>button.onclick=()=>openThread(button.dataset.user));
 }
 async function openThread(user){
@@ -92,6 +92,7 @@ async function openThread(user){
   $('message-search').disabled=false;$('thread-refresh').disabled=false;
   ['reply-text','reply-send','attachment-url','attachment-send','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','save-contact'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
+  try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
   await loadThreads();
 }
 const REACTION_GROUPS = {
@@ -129,11 +130,12 @@ async function loadThread(){
     messageCache=messages;
     const query=($('message-search').value||'').trim().toLocaleLowerCase();
     const visible=messages.filter(item=>!query||String(item.text||'').toLocaleLowerCase().includes(query));
-    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button><button type="button" data-pin-message="'+item.id+'">'+(item.pinned?'Unpin':'Pin')+'</button><button type="button" data-save-message="'+item.id+'">'+(item.saved?'Unsave':'Save')+'</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
+    $('thread').innerHTML=visible.map(item=>'<div class="message-row '+(item.direction==='out'?'right':'')+'"><div class="bubble '+(item.direction==='out'?'out':'in')+'">'+renderMessageBody(item)+'<small>'+safe(time(item.time))+(item.handed_off?' · send failed':'')+'</small>'+(item.reaction?'<div class="message-reaction">'+safe(item.reaction)+'</div>':'')+'<div class="bubble-actions"><button type="button" data-copy-message="'+item.id+'">Copy</button><button type="button" data-reply-message="'+item.id+'">Reply</button><button type="button" data-pin-message="'+item.id+'">'+(item.pinned?'Unpin':'Pin')+'</button><button type="button" data-save-message="'+item.id+'">'+(item.saved?'Unsave':'Save')+'</button><button type="button" data-forward-message="'+item.id+'">Forward</button>'+(item.direction==='in'&&item.external_id?'<button type="button" class="reaction-open" data-reaction-open="'+item.id+'" title="Choose emoji reaction">☺️ React</button><div class="reaction-picker" data-reaction-picker="'+item.id+'" hidden></div><button type="button" data-react-message="'+item.id+'" data-emoji="" title="Remove reaction">×</button>':'')+'</div></div></div>').join('')||'<p class="muted">'+(query?'No matching messages.':'No messages in this conversation.')+'</p>';
     document.querySelectorAll('[data-copy-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.copyMessage));if(item)navigator.clipboard?.writeText(item.text).catch(()=>showError(new Error('Clipboard unavailable')))});
     document.querySelectorAll('[data-reply-message]').forEach(button=>button.onclick=()=>{const item=messageCache.find(x=>x.id===Number(button.dataset.replyMessage));if(item){replyToMessage=item;$('reply-context').hidden=false;$('reply-context').innerHTML='<strong>Replying to '+safe(item.direction==='out'?'your message':'contact')+':</strong> '+safe(item.text.slice(0,180))+' <button type="button" id="clear-reply">×</button>';$('clear-reply').onclick=clearReply;$('reply-text').focus()}});
     document.querySelectorAll('[data-pin-message]').forEach(button=>button.onclick=()=>toggleMessageFlag(button.dataset.pinMessage,'pinned'));
     document.querySelectorAll('[data-save-message]').forEach(button=>button.onclick=()=>toggleMessageFlag(button.dataset.saveMessage,'saved'));
+    document.querySelectorAll('[data-forward-message]').forEach(button=>button.onclick=()=>forwardMessage(button.dataset.forwardMessage));
     renderReactionPickers();
     renderEmojiAndStickers();
     document.querySelectorAll('[data-react-message]').forEach(button=>{if(!button.onclick)button.onclick=()=>sendMessageReaction(button)});
@@ -146,6 +148,16 @@ async function toggleMessageFlag(messageId,flag){
   try{
     await api('/api/conversations/'+encodeURIComponent(activeUser)+'/messages/'+item.id+'/flags',{method:'PUT',body:JSON.stringify({[flag]:next})});
     item[flag]=next;await loadThread();
+  }catch(error){showError(error)}
+}
+async function forwardMessage(messageId){
+  const item=messageCache.find(message=>message.id===Number(messageId));if(!item)return;
+  const recipientId=prompt('Destination Instagram user ID (must be an existing permitted DM contact):');
+  if(!recipientId||!recipientId.trim())return;
+  const note=prompt('Optional note to add above the forwarded text:')||'';
+  try{
+    await api('/api/conversations/'+encodeURIComponent(activeUser)+'/messages/'+item.id+'/forward',{method:'POST',body:JSON.stringify({recipient_id:recipientId.trim(),note})});
+    alert('Forwarded text sent.');await loadThreads();
   }catch(error){showError(error)}
 }
 async function clearReply(){replyToMessage=null;$('reply-context').hidden=true;$('reply-context').textContent=''}
