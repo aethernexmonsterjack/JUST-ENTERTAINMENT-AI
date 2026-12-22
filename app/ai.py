@@ -160,6 +160,20 @@ STYLE_PROMPTS = {
 }
 
 
+RESPONSE_LENGTH_RULES = (
+    "ADAPTIVE REPLY LENGTH (VERY IMPORTANT): Decide the length from the user's intent, the current "
+    "moment and recent conversation—not from a fixed template. Use a short reply (usually one sentence, "
+    "often under 20 words) for greetings, reactions, quick banter, simple yes/no questions, teasing, "
+    "or when the other person is texting briefly. Use a normal reply (usually 1-3 concise sentences) "
+    "for everyday conversation, casual questions, friendly or flirty exchanges. Use a longer reply only "
+    "when the user asks for detail, shares something emotionally important, asks a complex question, "
+    "requests a story/scene, or the conversation clearly calls for depth. For long replies, organize the "
+    "thought naturally and avoid padding. Do not answer every short message with an essay or every long "
+    "message with a tiny reaction. A short user message can deserve a thoughtful response when its emotional "
+    "meaning is serious; a long user message may still need a concise direct answer. Answer the actual point "
+    "first. Never mention that you are choosing a reply length. "
+)
+
 ADAPTIVE_TONE_RULES = (
     "ADAPTIVE INTENSITY (IMPORTANT): The selected personality is a preference, not an instruction to overdo it. "
     "For dark_rage, dark_flirty and roast modes, allow a bold, high-intensity voice when context clearly invites it; "
@@ -279,6 +293,35 @@ async def _select_model(client, text: str, history=None) -> str:
         return fallback
 
 
+def _response_length(text: str, history=None) -> str:
+    """Estimate the useful reply length without treating word count as the only signal."""
+    value = (text or "").strip()
+    lowered = value.casefold()
+    words = re.findall(r"\\w+", value, flags=re.UNICODE)
+    short_signals = (
+        "hi", "hey", "hello", "hmm", "ok", "okay", "lol", "😂", "❤️",
+        "wyd", "sup", "good morning", "good night", "kya haal",
+    )
+    long_signals = (
+        "in detail", "explain fully", "step by step", "deeply", "detailed",
+        "write a story", "continue the story", "full explanation", "analyse",
+        "analyze", "compare", "break it down", "samjhao detail", "tafseel",
+    )
+    if any(signal in lowered for signal in long_signals) or len(words) >= 65 or len(value) >= 420:
+        return "long"
+    if len(words) <= 5 or any(lowered == signal for signal in short_signals):
+        return "short"
+    # Emotional disclosures deserve care even when written in very few words.
+    emotional_markers = (
+        "i feel", "i am scared", "i'm scared", "i miss", "i love", "i hate myself",
+        "i'm hurt", "i am hurt", "mujhe dukh", "dil toot", "pareshan", "udaas",
+        "anxious", "depressed", "grief", "sorry",
+    )
+    if any(marker in lowered for marker in emotional_markers):
+        return "normal"
+    return "normal"
+
+
 async def answer(text: str, history=None, style: str = "long_flirty"):
     if not settings.ai_api_key:
         return None
@@ -316,7 +359,7 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
                         "model": selected_model,
                         "messages": request_messages,
                         "temperature": 0.9,
-                        "max_tokens": 800,
+                        "max_tokens": {"short": 180, "normal": 480, "long": 900}[_response_length(text, history)],
                     },
                 )
                 response.raise_for_status()
