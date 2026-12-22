@@ -444,3 +444,77 @@ def test_archive_import_merges_contacts_and_pauses_scheduled_posts():
         assert contact.memory_summary == "likes music"
         post = db.query(ScheduledPost).filter_by(caption="restore test").one()
         assert post.status == "paused_import"
+
+def test_bulk_contact_actions_require_admin():
+    response = client.post("/api/contacts/bulk", json={"user_ids": ["bulk-a"], "action": "bot_off"})
+    assert response.status_code == 401
+
+
+def test_bulk_contact_action_updates_multiple_contacts_and_audits():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact, AuditEvent
+
+    with SessionLocal() as db:
+        db.add_all([Contact(user_id="bulk-a"), Contact(user_id="bulk-b")])
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["bulk-a", "bulk-b", "bulk-a"], "action": "add_tag", "tag": "vip"
+        })
+        assert response.status_code == 200
+        assert response.json()["updated"] == 2
+
+        response = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["bulk-a", "bulk-b"], "action": "bot_off"
+        })
+        assert response.status_code == 200
+        assert response.json()["updated"] == 2
+
+    with SessionLocal() as db:
+        for user_id in ("bulk-a", "bulk-b"):
+            item = db.get(Contact, user_id)
+            assert item.bot_enabled is False
+            assert item.tags == "vip"
+        assert db.query(AuditEvent).filter_by(action="bulk_contact_action").count() >= 2
+
+
+def test_bulk_contact_action_rejects_missing_contacts_without_partial_update():
+    from app.config import settings
+    from app.main import signer
+    from app.db import SessionLocal
+    from app.models import Contact
+
+    with SessionLocal() as db:
+        db.add(Contact(user_id="bulk-existing"))
+        db.commit()
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["bulk-existing", "bulk-missing"], "action": "block"
+        })
+        assert response.status_code == 404
+
+    with SessionLocal() as db:
+        assert db.get(Contact, "bulk-existing").blocked is False
+
+
+def test_bulk_contact_action_validates_tag_and_batch_size():
+    from app.config import settings
+    from app.main import signer
+
+    with TestClient(app) as authenticated:
+        authenticated.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        missing_tag = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": ["someone"], "action": "add_tag"
+        })
+        too_many = authenticated.post("/api/contacts/bulk", json={
+            "user_ids": [f"user-{i}" for i in range(101)], "action": "bot_off"
+        })
+        assert missing_tag.status_code == 422
+        assert too_many.status_code == 422
+
