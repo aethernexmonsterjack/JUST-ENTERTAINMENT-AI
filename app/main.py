@@ -88,6 +88,8 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_max_seconds INTEGER NOT NULL DEFAULT 12")
     if 'memory_summary' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN memory_summary TEXT NOT NULL DEFAULT ''")
+    if 'chat_style' not in contact_columns:
+        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN chat_style VARCHAR(32) NOT NULL DEFAULT 'global'")
     if 'last_read_message_id' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN last_read_message_id INTEGER NOT NULL DEFAULT 0")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
@@ -144,6 +146,7 @@ class ContactPayload(BaseModel):
     delay_min_seconds: int | None = Field(default=None, ge=0, le=120)
     delay_max_seconds: int | None = Field(default=None, ge=0, le=120)
     memory_summary: str | None = Field(default=None, max_length=5000)
+    chat_style: Literal["long_flirty", "dark_flirty", "dark_rage", "mature_chat", "dark_mode", "villain_mode", "gojo_vibe", "sukuna_vibe", "denji_vibe", "sebastian_vibe", "dazai_vibe", "nanami_vibe", "kaneki_vibe", "roast", "sigma_aura", "mixed", "friendly"] | Literal["global"] | None = None
 
 
 class QuickReplyPayload(BaseModel):
@@ -299,6 +302,8 @@ async def make_reply(db: Session, user_id: str, text: str):
         history = history[:-1]
     style = setting(db, "chat_style", "long_flirty")
     contact = db.get(Contact, user_id)
+    if contact and contact.chat_style != "global":
+        style = contact.chat_style
     memory_summary = contact.memory_summary if contact else ""
     return await answer(text, ai_history(history[-60:], memory_summary), style=style) or (
         "😎 Main yahan hoon! /help likho ya apna sawal poochho."
@@ -749,6 +754,7 @@ def contacts(req: Request, db: Session = Depends(get_db), limit: int = 200):
             "delay_min_seconds": item.delay_min_seconds,
             "delay_max_seconds": item.delay_max_seconds,
             "memory_summary": item.memory_summary,
+            "chat_style": item.chat_style or "global",
             "updated_at": item.updated_at.isoformat() if item.updated_at else "",
         }
         for item in items
