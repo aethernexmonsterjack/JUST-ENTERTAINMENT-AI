@@ -53,7 +53,14 @@ async function loadChatStyle(){
   try{
     const data=await api('/api/chat-style');
     $('chat-style').value=data.style||'long_flirty';
-    const labels={long_flirty:'Long flirty replies enabled',dark_flirty:'Dark-romance teasing enabled',roast:'Playful roasting enabled',sigma_aura:'Sigma aura enabled',mixed:'Mixed personality enabled',friendly:'Friendly replies enabled'};
+    const labels={
+      long_flirty:'Long flirty replies enabled',dark_flirty:'Dark-romance teasing enabled',dark_rage:'Dark rage enabled',
+      gojo_vibe:'Gojo-inspired playful confidence enabled',sukuna_vibe:'Sukuna-inspired dark royal aura enabled',
+      denji_vibe:'Denji-inspired chaotic cheeky flirt enabled',sebastian_vibe:'Sebastian-inspired elegant charm enabled',
+      dazai_vibe:'Dazai-inspired witty melancholy enabled',nanami_vibe:'Nanami-inspired calm maturity enabled',
+      kaneki_vibe:'Kaneki-inspired gentle intensity enabled',roast:'Playful roasting enabled',
+      sigma_aura:'Sigma aura enabled',mixed:'Mixed personality enabled',friendly:'Friendly replies enabled'
+    };
     $('chat-style-status').textContent=labels[$('chat-style').value]||'Personality loaded';
   }catch(error){$('chat-style-status').textContent='Could not load chat personality'}
 }
