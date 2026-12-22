@@ -158,3 +158,6 @@ Admins can also batch-pin or batch-save up to 100 messages with `POST /api/messa
 
 ## Bulk contact manager UI
 The Inbox sidebar includes a multi-select contact manager. Filter visible conversations by unread, blocked, opted-out, bot-disabled or tagged status, select individual contacts or all visible results, then apply the existing batch actions (bot/reaction/delay switches, block/unblock, opt-out/allow, add/remove tag). The selection is capped by the backend's 100-contact batch limit. Changes are local settings only and are confirmed before submission; no Instagram DM is sent.
+
+
+The conversation view also supports selecting up to 100 messages and applying Pin, Unpin, Save or Unsave in one confirmed batch. These actions update only local inbox organization flags; they do not edit or delete Instagram messages.
