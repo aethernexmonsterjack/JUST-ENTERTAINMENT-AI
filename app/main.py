@@ -180,7 +180,7 @@ class BulkMessageFlagsPayload(BaseModel):
 
 class BulkContactActionPayload(BaseModel):
     user_ids: list[str] = Field(min_length=1, max_length=100)
-    action: Literal["bot_on", "bot_off", "reactions_on", "reactions_off", "delay_on", "delay_off", "block", "unblock", "opt_out", "allow_messages", "add_tag", "remove_tag"]
+    action: Literal["bot_on", "bot_off", "reactions_on", "reactions_off", "delay_on", "delay_off", "block", "unblock", "opt_out", "allow_messages", "add_tag", "remove_tag", "priority_low", "priority_normal", "priority_high", "priority_urgent", "snooze_24h", "unsnooze"]
     tag: str | None = Field(default=None, min_length=1, max_length=40)
 
 
@@ -1149,6 +1149,12 @@ def bulk_contact_action(payload: BulkContactActionPayload, req: Request, db: Ses
             item.tags = ", ".join(tags)[:500]
         elif action == "remove_tag":
             item.tags = ", ".join(tag.strip() for tag in item.tags.split(",") if tag.strip() and tag.strip() != payload.tag)[:500]
+        elif action.startswith("priority_"):
+            item.priority = action.removeprefix("priority_")
+        elif action == "snooze_24h":
+            item.snoozed_until = datetime.now(timezone.utc).replace(microsecond=0) + __import__("datetime").timedelta(hours=24)
+        elif action == "unsnooze":
+            item.snoozed_until = None
     db.commit()
     audit(db, "bulk_contact_action", json.dumps({"action": payload.action, "tag": payload.tag, "count": len(contacts), "user_ids": user_ids[:100]}))
     return {"ok": True, "action": payload.action, "updated": len(contacts), "user_ids": user_ids}
