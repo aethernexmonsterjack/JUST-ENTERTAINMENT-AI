@@ -40,7 +40,7 @@ async function load(){
     $('human').checked=data.human_takeover;
     const messages=await api('/api/messages');
     $('rows').innerHTML=messages.map(item=>'<tr><td>'+safe(item.user)+'</td><td>'+safe(item.direction)+'</td><td>'+safe(item.text)+'</td><td>'+safe(time(item.time))+'</td></tr>').join('');
-    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing()]);
+    await Promise.all([loadThreads(),loadSetup(),loadQuickReplies(),loadFaqs(),loadActivity(),loadPublishing(),loadChatStyle()]);
   }catch(error){console.error(error)}
 }
 async function loadSetup(){
@@ -49,6 +49,24 @@ async function loadSetup(){
   $('copy-webhook').onclick=()=>navigator.clipboard?.writeText(data.webhook_url).then(()=>alert('Webhook URL copied')).catch(()=>showError(new Error('Clipboard unavailable')));
   $('setup-items').innerHTML=data.items.map(item=>'<div class="check-item"><span class="'+(item.configured?'ok':'missing')+'">'+(item.configured?'✓':'!')+'</span><span>'+safe(item.label)+'</span><small>'+(item.configured?'Configured':'Needs setup')+'</small></div>').join('');
 }
+async function loadChatStyle(){
+  try{
+    const data=await api('/api/chat-style');
+    $('chat-style').value=data.style||'long_flirty';
+    const labels={long_flirty:'Long flirty replies enabled',dark_flirty:'Dark-romance teasing enabled',roast:'Playful roasting enabled',sigma_aura:'Sigma aura enabled',mixed:'Mixed personality enabled',friendly:'Friendly replies enabled'};
+    $('chat-style-status').textContent=labels[$('chat-style').value]||'Personality loaded';
+  }catch(error){$('chat-style-status').textContent='Could not load chat personality'}
+}
+$('chat-style').onchange=async()=>{
+  const select=$('chat-style');
+  select.disabled=true;
+  try{
+    await api('/api/chat-style',{method:'POST',body:JSON.stringify({style:select.value})});
+    await loadChatStyle();
+  }catch(error){showError(error);await loadChatStyle()}
+  finally{select.disabled=false}
+};
+
 async function loadThreads(){
   const threads=await api('/api/threads');
   allThreads=threads;
