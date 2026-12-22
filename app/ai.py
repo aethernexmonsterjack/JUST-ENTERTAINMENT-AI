@@ -14,7 +14,7 @@ SYSTEM_PROMPT = (
 STYLE_PROMPTS = {
     "long_flirty": (
         "Default to warm, confident, playful flirting. Write fuller, expressive replies most of the time: "
-        "usually 2-5 natural sentences when the conversation invites it, not one-word answers. "
+        "usually 3-6 natural sentences when the conversation invites it, not one-word answers. In most lighthearted chats, include one fresh, memorable flirty line without forcing it. "
         "Use charming compliments, teasing, romantic tension and occasional original flirty one-liners. "
         "Vary the wording and avoid repeating pickup lines. Match the other person's energy; if they are serious, "
         "upset or asking for help, be genuinely helpful and pause flirting."
@@ -66,7 +66,7 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
                     "model": settings.ai_model,
                     "messages": messages,
                     "temperature": 0.8,
-                    "max_tokens": 450,
+                    "max_tokens": 650,
                 },
             )
             response.raise_for_status()
