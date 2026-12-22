@@ -92,6 +92,10 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - Reply timing is a natural pacing feature, not a guarantee of human presence. Respect Instagram messaging windows and recipient preferences.
 
 
+## Inbox message organization
+- Admins can pin or save individual incoming and outgoing messages in the local inbox. These flags persist in the app database and remain visible when the conversation is reopened.
+- Pin/save are local admin organization tools; they do not change or delete the original Instagram DM. Instagram's messaging API does not expose general-purpose edit/delete-for-everyone controls for arbitrary sent DMs, so the dashboard does not pretend those actions succeeded.
+
 ## Chat typing, emoji and stickers
 - Instagram bot replies send best-effort typing_on / typing_off sender actions around AI generation and any configured per-contact reply delay. Whether recipients see the indicator depends on Meta account and API support.
 - Admin inbox includes an animated local typing preview and best-effort remote typing actions while the admin composes a reply. Typing events are ephemeral and are not stored as chat messages.
