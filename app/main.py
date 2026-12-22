@@ -1033,7 +1033,8 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             db.commit()
 
             auto_reaction = choose_message_reaction(text)
-            if auto_reaction and message.get("mid"):
+            reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out)
+            if reaction_automation_enabled and auto_reaction and message.get("mid"):
                 try:
                     if await send_reaction(sender, str(message["mid"]), auto_reaction):
                         saved_message = db.scalar(select(Message).where(Message.external_id == str(message["mid"]), Message.user_id == sender))
