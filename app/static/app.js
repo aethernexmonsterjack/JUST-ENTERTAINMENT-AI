@@ -148,22 +148,51 @@ function insightValue(item){
 async function loadInsights(){
   $('insights-grid').innerHTML='<p class="muted">Loading Meta insights…</p>';
   try{
-    const [insights,posts]=await Promise.all([
+    const [insights,posts,stories]=await Promise.all([
       api('/api/instagram/insights'),
-      api('/api/instagram/media?limit=12')
+      api('/api/instagram/media?limit=12'),
+      api('/api/instagram/stories?limit=12')
     ]);
     const metrics=insights.data||[];
     $('insights-grid').innerHTML=metrics.length?metrics.map(item=>'<article class="insight-card"><small>'+safe(item.title||item.name)+'</small><strong>'+safe(insightValue(item))+'</strong><p>'+safe(item.description||item.period||'')+'</p></article>').join(''):'<p class="muted">Meta returned no insight metrics for this account.</p>';
     const rows=posts.data||[];
     $('recent-posts').innerHTML=rows.length?rows.map(item=>{
       const title=(item.caption||item.media_type||'Instagram media').slice(0,160);
-      return '<div class="management-item"><div><strong>'+safe(item.media_type||'POST')+'</strong><p>'+safe(title)+'</p><small>'+safe(time(item.timestamp))+' · '+safe(item.like_count??'—')+' likes · '+safe(item.comments_count??'—')+' comments</small></div><div class="action-stack"><button class="secondary" data-comments="'+safe(item.id)+'">View comments</button>'+(item.permalink?'<a href="'+safe(item.permalink)+'" target="_blank" rel="noopener noreferrer">Open post</a>':'')+'</div></div>';
+      const productType=item.media_product_type||item.media_type||'IMAGE';
+      return '<div class="management-item"><div><strong>'+safe(productType)+'</strong><p>'+safe(title)+'</p><small>'+safe(time(item.timestamp))+' · '+safe(item.like_count??'—')+' likes · '+safe(item.comments_count??'—')+' comments</small></div><div class="action-stack"><button class="secondary" data-post-insights="'+safe(item.id)+'" data-product-type="'+safe(productType)+'">Insights</button><button class="secondary" data-comments="'+safe(item.id)+'">View comments</button>'+(item.permalink?'<a href="'+safe(item.permalink)+'" target="_blank" rel="noopener noreferrer">Open post</a>':'')+'</div></div>';
     }).join(''):'<p class="muted">No recent media was returned.</p>';
     document.querySelectorAll('[data-comments]').forEach(button=>button.onclick=()=>loadComments(button.dataset.comments));
+    document.querySelectorAll('[data-post-insights]').forEach(button=>button.onclick=()=>loadPostInsights(button.dataset.postInsights,button.dataset.productType));
+    const storyRows=stories.data||[];
+    $('recent-stories').innerHTML=storyRows.length?storyRows.map(item=>{
+      return '<div class="management-item"><div><strong>'+safe(item.media_type||'STORY')+'</strong><p>'+safe(item.caption||'Instagram Story')+'</p><small>'+safe(time(item.timestamp))+'</small></div><div class="action-stack"><button class="secondary" data-story-insights="'+safe(item.id)+'">Insights</button></div></div>';
+    }).join(''):'<p class="muted">No active Stories were returned. Meta exposes current Stories within its availability window.</p>';
+    document.querySelectorAll('[data-story-insights]').forEach(button=>button.onclick=()=>loadPostInsights(button.dataset.storyInsights,'STORY'));
   }catch(error){
     $('insights-grid').innerHTML='<p class="error-text">'+safe(error.message)+'</p>';
-    $('recent-posts').innerHTML='<p class="muted">Insights require an eligible account, valid Meta token and approved insights/media permissions.</p>';
+    $('recent-posts').innerHTML='<p class="muted">Account insights, media and Stories require an eligible account, valid Meta token and approved permissions.</p>';
+    $('recent-stories').innerHTML='<p class="muted">Story listing unavailable.</p>';
   }
+}
+async function loadPostInsights(mediaId,productType){
+  const kind=String(productType||'IMAGE').toUpperCase();
+  let metrics='views,reach,likes,comments,saved,shares,total_interactions';
+  if(kind==='REELS'||kind==='VIDEO')metrics='views,reach,likes,comments,saved,shares,total_interactions,ig_reels_avg_watch_time,ig_reels_video_view_total_time,reels_skip_rate';
+  if(kind==='STORY')metrics='reach,views,shares,replies,navigation,link_clicks';
+  $('post-insights-panel').innerHTML='<h3>Post insights</h3><p class="muted">Loading lifetime metrics…</p>';
+  try{
+    const result=await api('/api/instagram/media/'+encodeURIComponent(mediaId)+'/insights?metrics='+encodeURIComponent(metrics));
+    const items=result.data||[];
+    $('post-insights-panel').innerHTML='<h3>Post insights · '+safe(kind)+'</h3>'+(items.length?'<div class="insights-grid">'+items.map(item=>'<article class="insight-card"><small>'+safe(item.title||item.name)+'</small><strong>'+safe(insightValue(item))+'</strong><p>'+safe(item.description||'Lifetime metric')+'</p></article>').join('')+'</div>':'<p class="muted">Meta returned no metrics for this media.</p>');
+  }catch(error){$('post-insights-panel').innerHTML='<p class="error-text">'+safe(error.message)+'</p><p class="muted">Some metrics are only available for certain media types or account permissions.</p>'}
+}
+async function loadPublishingQuota(){
+  $('publishing-quota').textContent='Checking quota…';
+  try{
+    const data=await api('/api/instagram/publishing-quota');
+    const hours=Math.round(data.window_seconds/3600);
+    $('publishing-quota').textContent='Published '+data.used+' / '+data.limit+' in rolling '+hours+'h · '+data.remaining+' remaining';
+  }catch(error){$('publishing-quota').textContent='Quota unavailable: '+error.message}
 }
 async function loadComments(mediaId){
   $('comments-panel').innerHTML='<h3>Post comments</h3><p class="muted">Loading…</p>';
