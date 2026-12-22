@@ -493,6 +493,27 @@ async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: 
     return {"ok": True}
 
 
+@app.post("/api/conversations/{user_id}/messages/{message_id}/reaction")
+async def react_to_message(user_id: str, message_id: int, payload: ReactionPayload, req: Request, db: Session = Depends(get_db)):
+    admin(req)
+    protect_browser(req)
+    message = db.get(Message, message_id)
+    if not message or message.user_id != user_id or message.direction != "in" or not message.external_id:
+        raise HTTPException(status_code=404, detail="This message cannot be reacted to.")
+    contact = db.get(Contact, user_id)
+    if contact and (contact.blocked or contact.opted_out):
+        raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
+    allowed = {"❤️", "😂", "😍", "😮", "😢", "😡", "👍", "🔥", "🥰", "🎉"}
+    emoji = payload.emoji
+    if emoji is not None and emoji not in allowed:
+        raise HTTPException(status_code=422, detail="Choose a supported reaction.")
+    if not await send_reaction(user_id, message.external_id, emoji):
+        raise HTTPException(status_code=502, detail="Meta did not accept the reaction. Check messaging permissions.")
+    message.reaction = emoji or ""
+    db.commit()
+    audit(db, "message_reaction_removed" if not emoji else "message_reaction_sent", user_id + ":" + str(message.id))
+    return {"ok": True, "reaction": message.reaction}
+
 @app.post("/api/conversations/{user_id}/attachment")
 async def send_conversation_attachment(
     user_id: str,
