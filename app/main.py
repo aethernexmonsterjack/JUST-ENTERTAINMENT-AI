@@ -611,6 +611,110 @@ def export_archive(req: Request, db: Session = Depends(get_db)):
     )
 
 
+@app.post("/api/import")
+async def import_archive(req: Request, db: Session = Depends(get_db)):
+    """Merge a validated schema-v1 archive without triggering imported scheduled posts."""
+    admin(req)
+    protect_browser(req)
+    raw = await req.body()
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Backup file exceeds the 10 MB import limit.")
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Backup must be valid JSON.")
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        raise HTTPException(status_code=422, detail="Unsupported backup schema version.")
+    limits = {"contacts": 5000, "messages": 50000, "media_assets": 10000,
+              "quick_replies": 500, "faqs": 500, "scheduled_posts": 1000}
+    for key, maximum in limits.items():
+        if not isinstance(payload.get(key, []), list) or len(payload.get(key, [])) > maximum:
+            raise HTTPException(status_code=422, detail=f"Invalid or oversized {key} collection.")
+    counts = {key: 0 for key in limits}
+    try:
+        for row in payload.get("contacts", []):
+            if not isinstance(row, dict) or not isinstance(row.get("user_id"), str) or not row["user_id"].strip():
+                raise ValueError("Every contact needs a user_id.")
+            user_id = row["user_id"][:160]
+            item = db.get(Contact, user_id) or Contact(user_id=user_id)
+            for key, maximum in (("display_name", 160), ("note", 3000), ("tags", 500), ("memory_summary", 5000)):
+                if key in row:
+                    setattr(item, key, str(row[key] or "")[:maximum])
+            for key in ("blocked", "opted_out", "bot_enabled", "auto_reactions_enabled", "delay_enabled"):
+                if key in row and isinstance(row[key], bool):
+                    setattr(item, key, row[key])
+            for key in ("delay_min_seconds", "delay_max_seconds"):
+                if key in row and isinstance(row[key], int) and 0 <= row[key] <= 120:
+                    setattr(item, key, row[key])
+            if item.delay_max_seconds < item.delay_min_seconds:
+                item.delay_min_seconds, item.delay_max_seconds = 3, 12
+            if row.get("chat_style") in {"global", "long_flirty", "dark_flirty", "dark_rage", "mature_chat", "dark_mode", "villain_mode", "gojo_vibe", "sukuna_vibe", "denji_vibe", "sebastian_vibe", "dazai_vibe", "nanami_vibe", "kaneki_vibe", "roast", "sigma_aura", "mixed", "friendly"}:
+                item.chat_style = row["chat_style"]
+            db.add(item)
+            counts["contacts"] += 1
+
+        for row in payload.get("messages", []):
+            if not isinstance(row, dict) or not isinstance(row.get("user_id"), str) or row.get("direction") not in ("in", "out"):
+                raise ValueError("Invalid message record.")
+            external_id = str(row.get("external_id") or "")[:255]
+            if external_id and db.scalar(select(Message.id).where(Message.external_id == external_id)):
+                continue
+            created = datetime.fromisoformat(row["created_at"]) if row.get("created_at") else datetime.now(timezone.utc)
+            db.add(Message(user_id=row["user_id"][:160], direction=row["direction"],
+                text=str(row.get("text") or "")[:10000], external_id=external_id,
+                created_at=created, handed_off=bool(row.get("handed_off", False)),
+                reaction=str(row.get("reaction") or "")[:32], pinned=bool(row.get("pinned", False)),
+                saved=bool(row.get("saved", False))))
+            counts["messages"] += 1
+
+        for row in payload.get("media_assets", []):
+            if not isinstance(row, dict) or not isinstance(row.get("user_id"), str):
+                raise ValueError("Invalid media record.")
+            media_url = str(row.get("media_url") or "")[:4000]
+            if not media_url:
+                continue
+            exists = db.scalar(select(MediaAsset.id).where(MediaAsset.user_id == row["user_id"][:160], MediaAsset.media_url == media_url))
+            if exists:
+                continue
+            created = datetime.fromisoformat(row["created_at"]) if row.get("created_at") else datetime.now(timezone.utc)
+            db.add(MediaAsset(user_id=row["user_id"][:160], media_type=str(row.get("media_type") or "unknown")[:20],
+                media_url=media_url, mime_type=str(row.get("mime_type") or "application/octet-stream")[:120],
+                analysis=str(row.get("analysis") or "")[:10000], created_at=created))
+            counts["media_assets"] += 1
+
+        for row in payload.get("quick_replies", []):
+            if not isinstance(row, dict) or not row.get("title") or not row.get("body"):
+                raise ValueError("Invalid quick reply record.")
+            title, body = str(row["title"])[:100], str(row["body"])[:5000]
+            if not db.scalar(select(QuickReply.id).where(QuickReply.title == title, QuickReply.body == body)):
+                db.add(QuickReply(title=title, body=body))
+                counts["quick_replies"] += 1
+
+        for row in payload.get("faqs", []):
+            if not isinstance(row, dict) or not row.get("keywords") or not row.get("response"):
+                raise ValueError("Invalid FAQ record.")
+            keywords, response = str(row["keywords"])[:500], str(row["response"])[:5000]
+            if not db.scalar(select(FAQEntry.id).where(FAQEntry.keywords == keywords, FAQEntry.response == response)):
+                db.add(FAQEntry(keywords=keywords, response=response, enabled=bool(row.get("enabled", True))))
+                counts["faqs"] += 1
+
+        for row in payload.get("scheduled_posts", []):
+            if not isinstance(row, dict) or not row.get("media_type"):
+                raise ValueError("Invalid scheduled post record.")
+            scheduled_for = datetime.fromisoformat(row["scheduled_for"]) if row.get("scheduled_for") else datetime.now()
+            db.add(ScheduledPost(media_type=str(row["media_type"])[:20],
+                media_url=str(row.get("media_url") or "")[:4000], caption=str(row.get("caption") or "")[:2200],
+                scheduled_for=scheduled_for, status="paused_import",
+                error="Imported from backup; review and reschedule manually."))
+            counts["scheduled_posts"] += 1
+        db.commit()
+    except (ValueError, TypeError, KeyError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=f"Backup validation failed: {str(exc)[:240]}")
+    audit(db, "archive_imported", json.dumps(counts))
+    return {"ok": True, "imported": counts, "scheduled_posts_paused": counts["scheduled_posts"]}
+
+
 @app.get("/api/threads")
 def threads(req: Request, db: Session = Depends(get_db), limit: int = 100):
     admin(req)
