@@ -33,7 +33,8 @@
     <h2>Bot controls</h2>
     <label class="toggle"><input type="checkbox" id="bot"> Auto-replies enabled</label>
     <label class="toggle"><input type="checkbox" id="human"> Human takeover / pause bot</label>
-    <p class="muted">Human takeover pauses automatic replies. Admin can still reply from inbox. Blocked and opted-out contacts never receive automatic replies.</p>
+    <p id="control-status" class="control-status" role="status" aria-live="polite">Checking bot status…</p>
+    <p class="muted">Bot OFF stops automatic replies and reactions. Human takeover pauses automation while keeping the admin inbox available. Blocked and opted-out contacts are always excluded.</p>
   </article>
   <article>
     <h2>AI chat playground</h2>
