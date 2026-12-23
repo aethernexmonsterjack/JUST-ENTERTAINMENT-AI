@@ -6,3 +6,15 @@ undefined
 .image-edit-form p{margin:0}
 .image-edit-form input[type=file]{display:block;width:100%;color:#d7cbe4;font:inherit;font-size:12px}
 .image-edit-form button{justify-self:start}
+
+
+.integration-diagnostics .grid{align-items:start}
+.integration-diagnostics article{min-width:0}
+.diagnostic-result{margin-top:14px;display:grid;gap:9px}
+.diagnostic-row{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:start;padding:9px 10px;border:1px solid var(--line,#ddd);border-radius:10px}
+.diagnostic-row strong{display:block;text-transform:capitalize}
+.diagnostic-row p{margin:4px 0 0;color:var(--muted,#777);font-size:.88rem;overflow-wrap:anywhere}
+.diagnostic-result h4{margin:9px 0 0}
+.diagnostic-result ul{margin:0;padding-left:20px;color:var(--muted,#777);font-size:.88rem}
+.diagnostic-result li{margin:5px 0}
+@media(max-width:650px){.diagnostic-row{grid-template-columns:1fr;gap:4px}}
