@@ -240,6 +240,7 @@ $('billing-refresh').onclick=()=>loadSafepayBilling().catch(showError);
 async function loadSetup(){
   const data=await api('/api/setup/checklist');
   $('webhook-url').textContent='Webhook URL: '+data.webhook_url;
+  $('meta-app-urls').textContent='Meta App Dashboard URLs — Privacy: '+data.privacy_policy_url+' · Data deletion instructions: '+data.data_deletion_instructions_url+' · Data deletion callback: '+data.meta_data_deletion_callback_url;
   $('copy-webhook').onclick=()=>navigator.clipboard?.writeText(data.webhook_url).then(()=>alert('Webhook URL copied')).catch(()=>showError(new Error('Clipboard unavailable')));
   $('setup-items').innerHTML=data.items.map(item=>'<div class="check-item"><span class="'+(item.configured?'ok':'missing')+'">'+(item.configured?'✓':'!')+'</span><span>'+safe(item.label)+'</span><small>'+(item.configured?'Configured':'Needs setup')+'</small></div>').join('');
 }
