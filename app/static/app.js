@@ -259,8 +259,26 @@ async function loadSafepayBilling(){
     $('billing-ready').classList.toggle('is-incomplete',!status.configured);
     $('billing-environment').textContent='Environment: '+String(status.environment||'unknown').toUpperCase();
     $('billing-webhook-events').textContent='Webhook events: '+status.webhook_events;
+    $('billing-webhook-pending').textContent='Pending events: '+status.pending_webhooks;
     $('billing-webhook-failures').textContent='Failed events: '+status.failed_webhooks;
     $('billing-webhook-url').textContent='Safepay webhook URL: '+status.webhook_url;
+    const failedBox=$('billing-webhook-failed-list');
+    const failedItems=status.failed_webhook_items||[];
+    failedBox.innerHTML=failedItems.length?failedItems.map(item=>(
+      '<div class="diagnostic-row"><div><strong>'+safe(item.event_type)+' · '+safe(item.event_id)+'</strong>'+
+      '<p>Attempts: '+safe(item.attempts)+' · '+safe(time(item.received_at))+'</p>'+
+      '<p>'+safe(item.last_error)+'</p></div>'+
+      '<button type="button" class="secondary" data-retry-safepay="'+safe(item.event_id)+'">Retry event</button></div>'
+    )).join(''):'<p class="muted">No failed Safepay webhook events.</p>';
+    failedBox.querySelectorAll('[data-retry-safepay]').forEach(button=>button.onclick=async()=>{
+      const id=button.dataset.retrySafepay;
+      if(!confirm('Retry this failed Safepay event? Subscription state changes only after verified event processing.'))return;
+      button.disabled=true;
+      try{
+        await api('/api/billing/webhooks/'+encodeURIComponent(id)+'/retry',{method:'POST'});
+        await loadSafepayBilling();
+      }catch(error){showError(error);button.disabled=false}
+    });
     const labels={
       secret_key:'Merchant secret',
       webhook_secret:'Webhook signing secret',

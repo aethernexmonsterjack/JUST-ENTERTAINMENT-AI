@@ -2446,6 +2446,21 @@ def billing_status(req: Request, db: Session = Depends(get_db)):
                 SafepayWebhookEvent.status.in_(("pending", "processing"))
             )
         ) or 0),
+        "failed_webhook_items": [
+            {
+                "event_id": item.event_id,
+                "event_type": item.event_type,
+                "attempts": item.attempts,
+                "last_error": item.last_error,
+                "received_at": item.received_at.isoformat() if item.received_at else "",
+            }
+            for item in db.scalars(
+                select(SafepayWebhookEvent)
+                .where(SafepayWebhookEvent.status == "failed")
+                .order_by(SafepayWebhookEvent.received_at.desc())
+                .limit(20)
+            ).all()
+        ],
     }
 
 

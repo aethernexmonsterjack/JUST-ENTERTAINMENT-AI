@@ -1482,6 +1482,43 @@ def test_safepay_webhook_queue_retries_after_transient_processing_failure():
         db.commit()
 
 
+def test_owner_can_inspect_and_retry_failed_safepay_webhook():
+    import json
+    import uuid
+    from datetime import datetime, timezone
+    from app.db import SessionLocal
+    from app.models import SafepayWebhookEvent
+
+    event_id = "evt_safepay_owner_retry_" + uuid.uuid4().hex
+    with SessionLocal() as db:
+        db.add(SafepayWebhookEvent(
+            event_id=event_id,
+            event_type="subscription.payment.failed",
+            payload=json.dumps({"id": event_id, "type": "subscription.payment.failed"}),
+            attempts=8,
+            status="failed",
+            last_error="temporary processing failure",
+            next_attempt_at=None,
+            received_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+    owner = _owner_client()
+    status = owner.get("/api/billing/status")
+    assert status.status_code == 200
+    assert any(item["event_id"] == event_id for item in status.json()["failed_webhook_items"])
+    retry = owner.post(f"/api/billing/webhooks/{event_id}/retry")
+    assert retry.status_code == 200
+    assert retry.json()["status"] == "retry_queued"
+    with SessionLocal() as db:
+        event = db.get(SafepayWebhookEvent, event_id)
+        assert event.status == "pending"
+        assert event.attempts == 0
+        assert event.last_error == ""
+        db.delete(event)
+        db.commit()
+
+
 def test_safepay_checkout_requires_webhook_secret_even_with_plan_and_merchant_key(monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "safepay_secret_key", "configured-secret")
