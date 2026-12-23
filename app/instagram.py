@@ -109,7 +109,7 @@ async def send_typing_action(recipient: str, action: str = "typing_on") -> bool:
     url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10, connect=5)) as client:
-            response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_access_token}"}, json={"recipient": {"id": recipient}, "sender_action": action})
+            response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_page_access_token or settings.meta_access_token}"}, json={"recipient": {"id": recipient}, "sender_action": action})
             if not response.is_success:
                 logger.info("Instagram typing action unavailable: status=%s", response.status_code)
                 return False
