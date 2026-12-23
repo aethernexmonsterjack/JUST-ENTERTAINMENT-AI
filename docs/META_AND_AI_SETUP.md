@@ -96,17 +96,24 @@ Do not request broad permissions "just in case". Do not use a personal consumer 
 
 ## 2. AI provider: live API access
 
-The project uses an OpenAI-compatible HTTP API. The default base URL is `https://api.openai.com/v1`. The key is separate from a ChatGPT subscription and API calls are billed to the API organisation/project that owns the key.
+The project uses an OpenAI-compatible HTTP API. The default base URL is `https://api.openai.com/v1`. The key is separate from a ChatGPT subscription and API calls are billed to the API organisation/project that owns the key. Default models are `gpt-6-luna` for fallback chat, `gpt-transcribe` for audio transcription, and the configured `AI_IMAGE_MODEL` for image generation/editing.
 
 1. Create an API project/key in the [OpenAI API platform](https://platform.openai.com/api-keys). Confirm API billing/credits and project model access.
 2. Set `AI_API_KEY` in hosting secrets. Never expose it to the browser, commit it, or paste it into an issue/chat.
 3. Set `AI_BASE_URL=https://api.openai.com/v1` for OpenAI. For a compatible third-party provider, use that provider's documented base URL.
 4. Set `AI_MODEL` to a model ID enabled for the selected API project and compatible with `/chat/completions`. The app can use `auto` to discover models, but an explicit tested model is preferable for production. `AI_FALLBACK_MODEL` is used when automatic discovery is unavailable.
 5. Set `AI_IMAGE_MODEL` to an image model enabled for that provider that supports `/images/generations` and base64 image output. Image editing also requires that model/provider to support `/images/edits`.
-6. Restart/redeploy the application after changing secrets. In **Live integration diagnostics**, click **Verify AI text API**. It checks `GET /models` (when available) and then makes a tiny real `POST /chat/completions` call using the selected model. The result shows the selected model, HTTP status, request ID and token usage, not the key.
-7. To verify image generation, click **Test image model (billable)** and confirm the prompt. This sends one low-quality 1024×1024 image request and validates the returned base64 output. It may incur a provider charge. Normal image generation and image editing are also available through the Studio.
+6. Configure `AI_MODEL=auto` (or a specific model ID returned by your provider) and `AI_FALLBACK_MODEL=gpt-6-luna`. The app resolves `auto` against the provider's available model list; it does not send the literal word `auto` to the completion endpoint. GPT-6 Chat Completions requests use the model-compatible `reasoning_effort` and `max_completion_tokens` parameters. The model must actually be enabled for the API project.
+7. Configure `AI_TRANSCRIPTION_MODEL=gpt-transcribe` for inbound audio transcription. You may override it with another model supported by your provider's `/audio/transcriptions` endpoint. The former default `whisper-1` is deprecated and scheduled for shutdown on 26 February 2027; do not use it for a new setup.
+8. Configure `AI_IMAGE_MODEL` to an image model enabled for your API project. This application expects the provider's `/images/generations` and `/images/edits` endpoints to return base64 image output. OpenAI GPT Image model access may require API Organization Verification, separate from ChatGPT subscription access.
+9. Restart/redeploy the application after changing secrets. In **Live integration diagnostics**, run the specific checks:
+   - **Verify AI text API**: one small live `/chat/completions` request using the selected model.
+   - **Test vision + transcription (billable)**: a small synthetic PNG is sent to the configured vision model and a one-second silent WAV is sent to `/audio/transcriptions`. No personal Instagram media is used in this test.
+   - **Test image generation (billable)**: one low-quality 1024×1024 generation request.
+   - **Test image editing (billable)**: one synthetic PNG reference is sent to `/images/edits`.
+   Each chargeable test asks for explicit confirmation first. The dashboard reports status, model, request ID and token/output metadata without exposing the API key.
 
-The diagnostics deliberately do not assume that a model appearing in `GET /models` means it supports every endpoint. The actual chat and image calls verify the routes the application uses. If a provider returns 401, check the key; 403, check project permissions/region/billing; 404, check base URL/model; 429, check quota, spend limits and rate limits. Use the request ID when contacting provider support, but never share the API key.
+The diagnostics deliberately do not assume that a model appearing in `GET /models` means it supports every endpoint. Each actual request verifies the route and response format the app uses. If a provider returns 401, check the key; 403, check project permissions, billing, region and any image-specific Organization Verification; 404, check base URL/model/endpoint; 429, check quota, spend limits and rate limits. Use the request ID when contacting provider support, but never share the API key.
 
 ## 3. What code diagnostics cannot certify
 
