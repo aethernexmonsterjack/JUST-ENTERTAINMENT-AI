@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from app.config import settings
+from app.config import Settings, apply_openai_media_key_fallback, settings
 from app.ai_router import (
     chat_completion_with_fallback,
     SPECS,
@@ -151,3 +151,25 @@ def test_provider_specs_use_openai_compatible_bases():
     assert specs["mistral"].base == "https://api.mistral.ai/openai/v1"
     assert specs["perplexity"].base == "https://api.perplexity.ai/orchestrator/v1"
     assert specs["novita"].base == "https://api.novita.ai/openai"
+
+
+def test_openai_key_falls_back_for_media_routes():
+    config = Settings(
+        openai_api_key="openai-test-secret",
+        openai_base_url="https://openai.example/v1",
+    )
+    apply_openai_media_key_fallback(config)
+    assert config.ai_api_key == "openai-test-secret"
+    assert config.ai_base_url == "https://openai.example/v1"
+
+
+def test_dedicated_ai_key_keeps_priority_over_openai_key():
+    config = Settings(
+        ai_api_key="dedicated-test-secret",
+        ai_base_url="https://media.example/v1",
+        openai_api_key="openai-test-secret",
+        openai_base_url="https://openai.example/v1",
+    )
+    apply_openai_media_key_fallback(config)
+    assert config.ai_api_key == "dedicated-test-secret"
+    assert config.ai_base_url == "https://media.example/v1"
