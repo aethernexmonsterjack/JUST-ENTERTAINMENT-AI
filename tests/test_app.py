@@ -1498,7 +1498,7 @@ def _meta_signed_request(app_secret, user_id):
 
 def test_meta_data_deletion_callback_verifies_signature_and_purges_local_data(monkeypatch, tmp_path):
     import uuid
-    from datetime import datetime
+    from datetime import datetime, timezone
     from app.config import settings
     import app.main as main_module
     from app.db import SessionLocal
@@ -1526,7 +1526,7 @@ def test_meta_data_deletion_callback_verifies_signature_and_purges_local_data(mo
         ))
         db.add(ScheduledPost(
             media_type="IMAGE", media_url="https://cdn.example.com/post.jpg",
-            caption="private scheduled draft", scheduled_for=datetime.utcnow(),
+            caption="private scheduled draft", scheduled_for=datetime.now(timezone.utc).replace(tzinfo=None),
             status="scheduled",
         ))
         db.add(ProcessedWebhookEvent(event_id="meta-deletion-test-event"))
@@ -1652,6 +1652,7 @@ def test_ai_multimodal_diagnostic_checks_vision_and_current_transcription(monkey
         is_success = True
         headers = {"x-request-id": "ai-media-test"}
         def __init__(self, payload): self.payload = payload
+        def raise_for_status(self): pass
         def json(self): return self.payload
     class FakeClient:
         def __init__(self, *args, **kwargs): pass
