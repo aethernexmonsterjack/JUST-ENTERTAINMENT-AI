@@ -61,6 +61,8 @@ async function loadAdminConsole(){
   try{
     const me=await api('/api/me');
     const label=me.username+' · '+String(me.role).toUpperCase();
+    const diagnostics=$('integration-diagnostics');
+    if(diagnostics)diagnostics.hidden=!['owner','admin'].includes(me.role);
     $('current-admin-label').textContent=label;
     $('current-admin-label-top').textContent=label;
     if(me.role!=='owner'){panel.hidden=true;return}
@@ -113,6 +115,73 @@ $('own-password-form').onsubmit=async event=>{
     status.textContent=result.message||'Password changed.';
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
+};
+
+
+function diagnosticHtml(title, ok, details){
+  const state=ok===true?'Passed':ok===false?'Needs attention':'Manual';
+  const cls=ok===true?'ok':ok===false?'missing':'muted';
+  return '<div class="diagnostic-row"><span class="'+cls+'">'+safe(state)+'</span><div><strong>'+safe(title)+'</strong><p>'+safe(details||'')+'</p></div></div>';
+}
+function renderMetaDiagnostics(data){
+  const box=$('meta-diagnostics-result');
+  const rows=[];
+  for(const [name,item] of Object.entries(data.checks||{})){
+    rows.push(diagnosticHtml(name.replaceAll('_',' '),item.ok,item.details));
+  }
+  const groups=Object.entries(data.permission_groups||{});
+  const permissionRows=groups.map(([name,item])=>{
+    const summary='Granted: '+(item.granted||[]).join(', ')+' · Missing: '+(item.missing||[]).join(', ');
+    return diagnosticHtml('Permission group · '+name.replaceAll('_',' '),item.ok,summary);
+  });
+  const pages=(data.pages||[]).map(page=>diagnosticHtml(
+    'Page · '+(page.name||page.id),true,
+    'Page ID: '+page.id+' · Instagram: '+(page.instagram_username?'@'+page.instagram_username:page.instagram_account_id||'not linked')+' · Tasks: '+(page.tasks||[]).join(', ')
+  ));
+  const warnings=(data.warnings||[]).map(x=>'<li>'+safe(x)+'</li>').join('');
+  const manual=(data.manual_review||[]).map(x=>'<li>'+safe(x)+'</li>').join('');
+  box.innerHTML='<p><strong>Integration:</strong> '+safe(data.integration||'Meta')+' · '+safe(data.graph_host||'')+' / '+safe(data.graph_version||'')+'</p>'+
+    '<p><strong>Token source:</strong> '+safe(data.token_source||'not configured')+'</p>'+
+    rows.join('')+permissionRows.join('')+pages.join('')+
+    (warnings?'<h4>Warnings</h4><ul>'+warnings+'</ul>':'')+
+    (manual?'<h4>Manual Meta dashboard actions</h4><ul>'+manual+'</ul>':'')+
+    (data.summary?'<p><strong>Summary:</strong> '+safe(data.summary.passed)+' passed · '+safe(data.summary.failed)+' failed · '+safe(data.summary.manual)+' manual</p>':'');
+}
+function renderAiDiagnostics(data){
+  const box=$('ai-diagnostics-result');
+  const fields=[
+    diagnosticHtml('Live chat API',data.ok,data.message),
+    diagnosticHtml('Selected model',data.ok===true?true:false,data.model||data.stage||'No model selected'),
+  ];
+  if(data.provider_host)fields.push(diagnosticHtml('Provider host',true,data.provider_host));
+  if(data.http_status)fields.push(diagnosticHtml('HTTP response',data.ok,data.http_status+' · request ID '+(data.request_id||'not supplied')));
+  if(data.models_endpoint_status)fields.push(diagnosticHtml('Models endpoint',data.models_endpoint_status>=200&&data.models_endpoint_status<300,data.models_endpoint_status+' · '+(data.available_models||[]).slice(0,12).join(', ')));
+  if(data.model_list_note)fields.push(diagnosticHtml('Model list note',null,data.model_list_note));
+  if(data.prompt_tokens!==undefined||data.completion_tokens!==undefined)fields.push(diagnosticHtml('Usage',true,'Prompt tokens: '+(data.prompt_tokens??'n/a')+' · completion tokens: '+(data.completion_tokens??'n/a')));
+  if(data.output_bytes)fields.push(diagnosticHtml('Image output',true,data.output_bytes+' bytes'));
+  box.innerHTML=fields.join('');
+}
+$('meta-diagnostics-run').onclick=async()=>{
+  const button=$('meta-diagnostics-run');button.disabled=true;button.textContent='Checking Meta…';
+  $('meta-diagnostics-result').innerHTML='<p class="muted">Calling Meta Graph API in read-only mode…</p>';
+  try{renderMetaDiagnostics(await api('/api/diagnostics/meta/check',{method:'POST',body:'{}'}))}
+  catch(error){$('meta-diagnostics-result').textContent=error.message}
+  finally{button.disabled=false;button.textContent='Check Meta connection'}
+};
+$('ai-diagnostics-run').onclick=async()=>{
+  const button=$('ai-diagnostics-run');button.disabled=true;button.textContent='Testing live API…';
+  $('ai-diagnostics-result').innerHTML='<p class="muted">Checking API key, model discovery and one short chat response…</p>';
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/check',{method:'POST',body:'{}'}))}
+  catch(error){$('ai-diagnostics-result').textContent=error.message}
+  finally{button.disabled=false;button.textContent='Verify AI text API'}
+};
+$('ai-image-diagnostics-run').onclick=async()=>{
+  if(!confirm('This sends one low-quality 1024×1024 image-generation request. Your provider may charge for it. Continue?'))return;
+  const button=$('ai-image-diagnostics-run');button.disabled=true;button.textContent='Testing image model…';
+  $('ai-diagnostics-result').innerHTML='<p class="muted">Sending a real image-generation test request…</p>';
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/image-check',{method:'POST',body:'{}'}))}
+  catch(error){$('ai-diagnostics-result').textContent=error.message}
+  finally{button.disabled=false;button.textContent='Test image model (billable)'}
 };
 
 async function loadSafepayBilling(){
