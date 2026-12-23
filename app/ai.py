@@ -394,23 +394,9 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
 
             async def generate(request_messages):
                 token_budget = {"short": 180, "normal": 480, "long": 900}[_response_length(text, history)]
-                request_body = {
-                    "model": selected_model,
-                    "messages": request_messages,
-                }
-                if _is_reasoning_chat_model(selected_model):
-                    # Current reasoning models use max_completion_tokens; max_tokens
-                    # is deprecated/rejected by some models, and sampling temperature
-                    # can conflict with reasoning-enabled requests.
-                    request_body.update({
-                        "reasoning_effort": "none",
-                        "max_completion_tokens": token_budget,
-                    })
-                else:
-                    request_body.update({
-                        "temperature": 0.9,
-                        "max_tokens": token_budget,
-                    })
+                request_body = build_chat_completion_payload(
+                    selected_model, request_messages, token_budget, temperature=0.9
+                )
                 response = await client.post(
                     settings.ai_base_url.rstrip("/") + "/chat/completions",
                     headers={"Authorization": f"Bearer {settings.ai_api_key}"},
