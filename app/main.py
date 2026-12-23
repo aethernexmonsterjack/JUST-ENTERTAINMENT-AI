@@ -2711,6 +2711,9 @@ async def process_attachment(db: Session, user_id: str, attachment: dict):
 WEBHOOK_QUEUE_MAX_ATTEMPTS = 8
 WEBHOOK_QUEUE_BATCH_SIZE = 10
 WEBHOOK_QUEUE_LEASE_SECONDS = 1800
+WEBHOOK_QUEUE_MAX_PENDING = 5000
+WEBHOOK_EVENT_MAX_BYTES = 128 * 1024
+WEBHOOK_REQUEST_MAX_BYTES = 1024 * 1024
 
 
 def instagram_webhook_event_id(event: dict) -> str:
@@ -3050,9 +3053,12 @@ def retry_instagram_webhook_job(
 
 @app.post("/webhooks/instagram")
 async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
-    raw = await req.body()
-    if len(raw) > 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Instagram webhook payload is too large.")
+    raw_buffer = bytearray()
+    async for chunk in req.stream():
+        raw_buffer.extend(chunk)
+        if len(raw_buffer) > WEBHOOK_REQUEST_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Instagram webhook payload is too large.")
+    raw = bytes(raw_buffer)
     if not settings.meta_app_secret:
         raise HTTPException(status_code=503, detail="META_APP_SECRET is not configured")
     expected = "sha256=" + hmac.new(
@@ -3078,15 +3084,40 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
         for event in messaging:
             if not isinstance(event, dict):
                 raise HTTPException(status_code=400, detail="Invalid Instagram messaging event.")
-            if (event.get("sender") or {}).get("id"):
-                events.append(event)
+            sender = event.get("sender")
+            if sender is None:
+                continue
+            if not isinstance(sender, dict):
+                raise HTTPException(status_code=400, detail="Invalid Instagram event sender.")
+            if not sender.get("id"):
+                continue
+            message = event.get("message") or {}
+            reaction = event.get("reaction") or {}
+            if not isinstance(message, dict) or not isinstance(reaction, dict):
+                raise HTTPException(status_code=400, detail="Invalid Instagram event message/reaction.")
+            encoded = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
+            if len(encoded.encode("utf-8")) > WEBHOOK_EVENT_MAX_BYTES:
+                raise HTTPException(status_code=413, detail="A messaging event exceeds the event size limit.")
+            events.append((event, encoded))
     if len(events) > 200:
         raise HTTPException(status_code=413, detail="Too many Instagram webhook events in one request.")
+
+    pending_count = int(db.scalar(
+        select(func.count(InstagramWebhookJob.event_id)).where(
+            InstagramWebhookJob.status.in_(("pending", "processing"))
+        )
+    ) or 0)
+    if pending_count + len(events) > WEBHOOK_QUEUE_MAX_PENDING:
+        raise HTTPException(
+            status_code=503,
+            detail="Instagram webhook queue is at capacity; Meta should retry this delivery.",
+            headers={"Retry-After": "30"},
+        )
 
     now = utc_naive_now()
     queued = 0
     duplicates = 0
-    for event in events:
+    for event, encoded in events:
         event_id = instagram_webhook_event_id(event)
         user_id = str((event.get("sender") or {}).get("id") or "").strip()[:160]
         existing = db.get(InstagramWebhookJob, event_id)
@@ -3101,12 +3132,17 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             else:
                 duplicates += 1
             continue
+        # Older processed events may outlive the compact queue metadata row. Do
+        # not replay their auto-replies if Meta redelivers an old webhook later.
+        if db.get(ProcessedWebhookEvent, event_id):
+            duplicates += 1
+            continue
         try:
             with db.begin_nested():
                 db.add(InstagramWebhookJob(
                     event_id=event_id,
                     user_id=user_id,
-                    payload=json.dumps(event, separators=(",", ":"), ensure_ascii=False),
+                    payload=encoded,
                     status="pending",
                     attempts=0,
                     available_at=now,

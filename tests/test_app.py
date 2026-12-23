@@ -100,7 +100,7 @@ def test_instagram_webhook_persists_signed_events_and_deduplicates(monkeypatch):
     import uuid
     from app.config import settings
     from app.db import SessionLocal
-    from app.models import InstagramWebhookJob
+    from app.models import InstagramWebhookJob, ProcessedWebhookEvent
 
     secret = "instagram-webhook-test-secret"
     message_id = "m-durable-" + uuid.uuid4().hex
@@ -134,7 +134,14 @@ def test_instagram_webhook_persists_signed_events_and_deduplicates(monkeypatch):
         assert job.attempts == 0
         assert json.loads(job.payload) == event
         db.delete(job)
+        db.add(ProcessedWebhookEvent(event_id=message_id))
         db.commit()
+
+    redelivered_after_cleanup = client.post("/webhooks/instagram", content=raw, headers=headers)
+    assert redelivered_after_cleanup.status_code == 200
+    assert redelivered_after_cleanup.json() == {
+        "status": "accepted", "queued_events": 0, "duplicate_events": 1
+    }
 
 
 def test_instagram_webhook_queue_retries_and_completes_jobs(monkeypatch):
