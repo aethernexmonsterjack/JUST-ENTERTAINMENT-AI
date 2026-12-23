@@ -223,6 +223,8 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 
 
 ## Meta and AI integration verification
+- Meta integration setup and provider diagnostics: [docs/META_AND_AI_SETUP.md](docs/META_AND_AI_SETUP.md).
+- Ready-to-adapt App Review permission explanations, reviewer instructions, screen-recording storyboard and data-use answers: [docs/META_APP_REVIEW_PACKAGE.md](docs/META_APP_REVIEW_PACKAGE.md). These are drafts; replace placeholders and submit through Meta's App Dashboard.
 - Follow [docs/META_AND_AI_SETUP.md](docs/META_AND_AI_SETUP.md) for Meta app credentials, Page and User token setup, permission mapping, webhooks, App Review preparation, and AI provider configuration.
 - The dashboard's **Live integration diagnostics** performs actual read-only Meta Graph checks and an actual low-token AI chat-completions check. The result never returns the secret values.
 - The optional AI diagnostics can live-test chat completions, image understanding, audio transcription, image generation and reference-image editing. The vision/audio check uses a small synthetic image and a one-second silent WAV. Image generation/edit tests can incur provider charges; all billable tests require a separate dashboard confirmation.
