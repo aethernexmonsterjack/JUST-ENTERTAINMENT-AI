@@ -111,6 +111,7 @@ The project uses an OpenAI-compatible HTTP API. The default base URL is `https:/
    - **Test vision + transcription (billable)**: a small synthetic PNG is sent to the configured vision model and a one-second silent WAV is sent to `/audio/transcriptions`. No personal Instagram media is used in this test.
    - **Test image generation (billable)**: one low-quality 1024×1024 generation request.
    - **Test image editing (billable)**: one synthetic PNG reference is sent to `/images/edits`.
+   - All billable diagnostic endpoints also enforce `confirm_cost: true` on the server; a browser confirmation dialog alone is not treated as authorization.
    Each chargeable test asks for explicit confirmation first. The dashboard reports status, model, request ID and token/output metadata without exposing the API key.
 
 The diagnostics deliberately do not assume that a model appearing in `GET /models` means it supports every endpoint. Each actual request verifies the route and response format the app uses. If a provider returns 401, check the key; 403, check project permissions, billing, region and any image-specific Organization Verification; 404, check base URL/model/endpoint; 429, check quota, spend limits and rate limits. Use the request ID when contacting provider support, but never share the API key.
