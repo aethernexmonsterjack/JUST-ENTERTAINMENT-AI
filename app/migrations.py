@@ -90,32 +90,52 @@ MIGRATIONS = (
 
 
 def run_migrations(bind) -> list[str]:
-    """Create missing tables, apply unapplied revisions and return the applied revision list."""
-    Base.metadata.create_all(bind=bind)
+    """Create missing tables and apply unapplied revisions under one startup lock.
+
+    SQLite uses BEGIN IMMEDIATE to serialize schema writers. PostgreSQL uses a
+    transaction-scoped advisory lock so multiple app instances cannot inspect the
+    same old schema and race to add the same column.
+    """
     applied_now = []
-    with bind.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE IF NOT EXISTS schema_migrations ("
-            "version VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP NOT NULL)"
-        )
-        already_applied = {
-            row[0] for row in connection.exec_driver_sql(
-                "SELECT version FROM schema_migrations"
-            ).fetchall()
-        }
-        for version, upgrade in MIGRATIONS:
-            if version in already_applied:
-                continue
-            upgrade(connection)
-            connection.execute(
-                text(
-                    "INSERT INTO schema_migrations (version, applied_at) "
-                    "VALUES (:version, :applied_at)"
-                ),
-                {
-                    "version": version,
-                    "applied_at": datetime.now(timezone.utc).replace(tzinfo=None),
-                },
+    with bind.connect() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            transaction = connection.get_transaction()
+        else:
+            transaction = connection.begin()
+            if connection.dialect.name == "postgresql":
+                connection.execute(
+                    text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                    {"lock_key": 781420261223},
+                )
+        try:
+            Base.metadata.create_all(bind=connection)
+            connection.exec_driver_sql(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP NOT NULL)"
             )
-            applied_now.append(version)
+            already_applied = {
+                row[0] for row in connection.exec_driver_sql(
+                    "SELECT version FROM schema_migrations"
+                ).fetchall()
+            }
+            for version, upgrade in MIGRATIONS:
+                if version in already_applied:
+                    continue
+                upgrade(connection)
+                connection.execute(
+                    text(
+                        "INSERT INTO schema_migrations (version, applied_at) "
+                        "VALUES (:version, :applied_at)"
+                    ),
+                    {
+                        "version": version,
+                        "applied_at": datetime.now(timezone.utc).replace(tzinfo=None),
+                    },
+                )
+                applied_now.append(version)
+            transaction.commit()
+        except Exception:
+            transaction.rollback()
+            raise
     return applied_now
