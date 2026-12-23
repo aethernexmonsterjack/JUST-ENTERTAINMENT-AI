@@ -45,3 +45,5 @@ services:
         sync: false
       - key: PRIVACY_CONTACT_EMAIL
         sync: false
+      - key: APP_OPERATOR_NAME
+        sync: false
