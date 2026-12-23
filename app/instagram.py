@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 async def send_text(recipient: str, text: str) -> bool:
-    if not settings.meta_access_token or not settings.instagram_account_id:
+    if not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id:
         return False
 
     url = (
@@ -19,7 +19,7 @@ async def send_text(recipient: str, text: str) -> bool:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
             response = await client.post(
                 url,
-                headers={"Authorization": f"Bearer {settings.meta_access_token}"},
+                headers={"Authorization": f"Bearer {settings.meta_page_access_token or settings.meta_access_token}"},
                 json={
                     "recipient": {"id": recipient},
                     "message": {"text": text[:1000]},
@@ -72,7 +72,7 @@ async def send_attachment(recipient: str, media_type: str, media_url: str) -> bo
 
 async def send_reaction(recipient: str, message_id: str, emoji: str | None = None) -> bool:
     """React to or remove a reaction from a specific Instagram DM message."""
-    if not settings.meta_access_token or not settings.instagram_account_id or not recipient or not message_id:
+    if not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id or not recipient or not message_id:
         return False
     url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
     payload = {"message_id": message_id}
@@ -93,7 +93,7 @@ async def send_reaction(recipient: str, message_id: str, emoji: str | None = Non
 
 async def send_typing_action(recipient: str, action: str = "typing_on") -> bool:
     """Best-effort Instagram typing indicator sender."""
-    if action not in {"typing_on", "typing_off"} or not settings.meta_access_token or not settings.instagram_account_id:
+    if action not in {"typing_on", "typing_off"} or not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id:
         return False
     url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
     try:
