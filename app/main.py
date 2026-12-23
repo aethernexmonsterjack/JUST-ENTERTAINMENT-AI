@@ -908,7 +908,12 @@ def dashboard_stats(req: Request, db: Session = Depends(get_db)):
 @app.get("/api/setup/checklist")
 def setup_checklist(req: Request):
     admin(req)
+    public_origin = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
     return {
+        "privacy_policy_url": public_origin + "/privacy",
+        "data_deletion_instructions_url": public_origin + "/data-deletion",
+        "meta_data_deletion_callback_url": public_origin + "/webhooks/meta/data-deletion",
+        "deletion_status_url_template": public_origin + "/deletion-status?code={confirmation_code}",
         "items": [
             {"key": "meta_token", "label": "Instagram / Meta access token", "configured": bool(operational_meta_token())},
             {"key": "account_id", "label": "Instagram professional account ID", "configured": bool(settings.instagram_account_id)},
