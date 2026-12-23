@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.ai import build_chat_completion_payload, select_chat_model
 from app.config import settings
 
 
@@ -64,33 +65,32 @@ async def inspect_image(data: bytes, mime: str) -> str:
         return "Image received, but its format is not supported for AI visual analysis."
 
     encoded = base64.b64encode(data).decode("ascii")
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Describe this image accurately and concisely. Mention visible text "
+                "and notable objects. Do not infer sensitive personal traits."
+            ),
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe this image."},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{encoded}"},
+                },
+            ],
+        },
+    ]
     async with httpx.AsyncClient(timeout=httpx.Timeout(50, connect=10)) as client:
+        model = await select_chat_model(client, "Describe this image.")
+        request_body = build_chat_completion_payload(model, messages, 280)
         response = await client.post(
             settings.ai_base_url.rstrip("/") + "/chat/completions",
             headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-            json={
-                "model": settings.ai_model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": (
-                            "Describe this image accurately and concisely. Mention visible text "
-                            "and notable objects. Do not infer sensitive personal traits."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": "Describe this image."},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:{mime};base64,{encoded}"},
-                            },
-                        ],
-                    },
-                ],
-                "max_tokens": 280,
-            },
+            json=request_body,
         )
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"].strip()
@@ -104,7 +104,7 @@ async def transcribe_audio(data: bytes, filename: str = "voice.ogg", mime_type: 
         response = await client.post(
             settings.ai_base_url.rstrip("/") + "/audio/transcriptions",
             headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-            data={"model": "whisper-1"},
+            data={"model": settings.ai_transcription_model},
             files={"file": (filename, data, mime_type)},
         )
         response.raise_for_status()
