@@ -81,7 +81,7 @@ async def send_reaction(recipient: str, message_id: str, emoji: str | None = Non
         payload["reaction"] = emoji
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
-            response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_access_token}"}, json=body)
+            response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_page_access_token or settings.meta_access_token}"}, json=body)
             if not response.is_success:
                 logger.warning("Instagram reaction failed: status=%s body=%s", response.status_code, response.text[:500])
                 return False
