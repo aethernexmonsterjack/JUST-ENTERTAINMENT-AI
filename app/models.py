@@ -161,3 +161,18 @@ class SafepayWebhookEvent(Base):
     last_error: Mapped[str] = mapped_column(Text, default="")
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+
+
+class DataDeletionRequest(Base):
+    __tablename__ = "data_deletion_requests"
+
+    confirmation_code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    app_user_id_hash: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="completed")
+    details: Mapped[str] = mapped_column(Text, default="")
+    deleted_messages: Mapped[int] = mapped_column(Integer, default=0)
+    deleted_contacts: Mapped[int] = mapped_column(Integer, default=0)
+    deleted_media_records: Mapped[int] = mapped_column(Integer, default=0)
+    deleted_scheduled_posts: Mapped[int] = mapped_column(Integer, default=0)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utc_now)
