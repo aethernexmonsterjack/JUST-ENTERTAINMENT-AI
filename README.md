@@ -140,7 +140,7 @@ The admin-only Creator Assistant uses the configured AI provider to draft three 
 - The inbox includes an archive search endpoint that searches message text, Instagram user IDs, contact display names and tags across stored conversations, not only the currently loaded page.
 - Search is admin-session protected, limited to 2–200 characters and at most 100 results. SQL wildcard characters in user input are escaped.
 - Use the inbox's Export full backup link to download a JSON snapshot of contacts, private notes, memory summaries, message history, media metadata, quick replies, FAQs, scheduled posts and audit events.
-- The export intentionally excludes API credentials and session secrets. It contains private conversation data; encrypt it at rest and store it securely. This is an export-only backup; automatic restore/import is not implemented.
+- The export intentionally excludes API credentials and session secrets. It contains private conversation data; encrypt it at rest and store it securely. The matching Import backup workflow supports schema-v1 merge and is described in the next section; imported scheduled posts are paused for manual review.
 
 
 ## Full archive restore / merge
@@ -249,3 +249,7 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Instagram webhook signatures are verified before the request is accepted. The endpoint rejects payloads larger than 1 MB and malformed event envelopes.
 - Verified event entries are handed to a FastAPI background task so media downloads, AI analysis and replies do not delay the HTTP acknowledgement to Meta.
 - Processing continues to use the persisted `ProcessedWebhookEvent` IDs to suppress redelivered messages. Background tasks run in the web process and are not a durable external queue; use a persistent queue/worker service for deployments that require guaranteed recovery after a process crash.
+
+## Automated repository security maintenance
+- GitHub CodeQL analyzes the Python backend and JavaScript dashboard on pushes, pull requests and a weekly schedule, using the extended security query suite.
+- Dependabot checks Python dependencies and GitHub Actions references weekly and proposes update pull requests; review and test update PRs before merging.
