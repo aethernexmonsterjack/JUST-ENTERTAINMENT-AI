@@ -28,7 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import answer
-from app.ai_diagnostics import verify_ai_chat_access, verify_ai_image_generation_access
+from app.ai_diagnostics import verify_ai_chat_access, verify_ai_image_generation_access, verify_ai_vision_and_transcription_access, verify_ai_image_edit_access
 from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
@@ -964,6 +964,20 @@ async def check_ai_image_provider(req: Request):
     admin(req, "manage")
     protect_browser(req)
     return await verify_ai_image_generation_access()
+
+
+@app.post("/api/diagnostics/ai/media-check")
+async def check_ai_media_provider(req: Request):
+    admin(req, "manage")
+    protect_browser(req)
+    return await verify_ai_vision_and_transcription_access()
+
+
+@app.post("/api/diagnostics/ai/image-edit-check")
+async def check_ai_image_edit_provider(req: Request):
+    admin(req, "manage")
+    protect_browser(req)
+    return await verify_ai_image_edit_access()
 
 
 @app.post("/api/control")
