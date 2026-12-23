@@ -230,3 +230,9 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Public privacy URLs: `/privacy` and `/data-deletion`. Configure `APP_OPERATOR_NAME` and `PRIVACY_CONTACT_EMAIL`. Admins can delete a contact's local database records from its contact controls; exported backups and Meta/Instagram copies are not deleted automatically.
 - Meta's Facebook Login API requires a linked Page for the Instagram Professional account. Do not swap to the separate Instagram Login permission set without implementing that integration flow.
 
+
+
+## Current OpenAI model compatibility
+- The default OpenAI-compatible chat fallback is `gpt-6-luna`; automatic selection prefers it for short everyday messages and a stronger reasoning model for complex prompts when available from the configured provider.
+- GPT-6 / o-series Chat Completions use `reasoning_effort` and `max_completion_tokens`; this app avoids deprecated `max_tokens` and unsupported sampling-temperature combinations for those model families. Other providers/models keep the conventional `temperature` + `max_tokens` request.
+- The AI diagnostics test uses the same model-family-aware parameters as the live bot. The model appearing in `GET /models` is not considered enough: the actual Chat Completions request must succeed.
