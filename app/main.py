@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from app.ai import answer
 from app.ai_diagnostics import verify_ai_chat_access, verify_ai_image_generation_access, verify_ai_vision_and_transcription_access, verify_ai_image_edit_access
 from app.config import settings
-from app.db import Base, engine, get_db
+from app.db import engine, get_db
 from app.entertainment import reply as fun_reply
 from app.instagram import send_attachment, send_reaction, send_text, send_typing_action
 from app.media import cleanup_voice_uploads, download_media, inspect_image, inspect_video, normalize_voice_audio, safe_media_url, transcribe_audio, voice_extension_for_mime
@@ -65,6 +65,8 @@ from app.models import (
     ScheduledPost,
     SafepayWebhookEvent,
 )
+
+from app.migrations import run_migrations
 
 logger = logging.getLogger(__name__)
 
@@ -131,49 +133,7 @@ async def apply_security_headers(request: Request, call_next):
     return response
 
 
-Base.metadata.create_all(bind=engine)
-with engine.begin() as connection:
-    columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('messages')}
-    if 'external_id' not in columns:
-        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN external_id VARCHAR(255) NOT NULL DEFAULT ''")
-    if 'reaction' not in columns:
-        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN reaction VARCHAR(32) NOT NULL DEFAULT ''")
-    if 'pinned' not in columns:
-        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0")
-    if 'saved' not in columns:
-        connection.exec_driver_sql("ALTER TABLE messages ADD COLUMN saved BOOLEAN NOT NULL DEFAULT 0")
-    contact_columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('contacts')}
-    if 'bot_enabled' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN bot_enabled BOOLEAN NOT NULL DEFAULT 1")
-    if 'auto_reactions_enabled' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN auto_reactions_enabled BOOLEAN NOT NULL DEFAULT 1")
-    if 'delay_enabled' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_enabled BOOLEAN NOT NULL DEFAULT 0")
-    if 'delay_min_seconds' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_min_seconds INTEGER NOT NULL DEFAULT 3")
-    if 'delay_max_seconds' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN delay_max_seconds INTEGER NOT NULL DEFAULT 12")
-    if 'memory_summary' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN memory_summary TEXT NOT NULL DEFAULT ''")
-    if 'chat_style' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN chat_style VARCHAR(32) NOT NULL DEFAULT 'global'")
-    if 'last_read_message_id' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN last_read_message_id INTEGER NOT NULL DEFAULT 0")
-    if 'priority' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN priority VARCHAR(12) NOT NULL DEFAULT 'normal'")
-    if 'snoozed_until' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN snoozed_until DATETIME NULL")
-    if 'follow_up_at' not in contact_columns:
-        connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN follow_up_at DATETIME NULL")
-    scheduled_columns = {
-        column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('scheduled_posts')
-    }
-    if 'attempts' not in scheduled_columns:
-        connection.exec_driver_sql("ALTER TABLE scheduled_posts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
-    if 'next_attempt_at' not in scheduled_columns:
-        connection.exec_driver_sql("ALTER TABLE scheduled_posts ADD COLUMN next_attempt_at DATETIME NULL")
-    if 'locked_until' not in scheduled_columns:
-        connection.exec_driver_sql("ALTER TABLE scheduled_posts ADD COLUMN locked_until DATETIME NULL")
+run_migrations(engine)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 VOICE_UPLOAD_DIR = Path(settings.media_upload_dir)
 VOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

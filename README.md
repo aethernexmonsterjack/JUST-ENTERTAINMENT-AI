@@ -260,3 +260,8 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Scheduled posts are claimed with an atomic database update and a one-hour lease, preventing multiple app instances sharing the database from publishing the same pending row concurrently.
 - Temporary publish failures retry automatically up to five attempts with exponential backoff. The job then remains failed for owner review.
 - A job left in `processing` after its worker lease expires is marked failed for manual review rather than blindly published again. Meta may have accepted the publish before the app crashed, so check the Instagram account before using `POST /api/publishing/posts/{post_id}/retry`.
+
+## Versioned database schema upgrades
+- Database tables are created from SQLAlchemy metadata and existing tables are upgraded through the versioned `schema_migrations` ledger.
+- Migrations are idempotent: a revision is recorded only after its column/index changes succeed, and restarts skip recorded revisions. The runner upgrades legacy message, contact and scheduled-post columns while preserving existing rows.
+- Keep a verified database backup before production upgrades. Use a durable database volume and do not run destructive schema changes against the only copy of production data.

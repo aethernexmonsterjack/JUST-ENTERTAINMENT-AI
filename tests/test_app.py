@@ -8,6 +8,46 @@ from app.entertainment import reply
 client = TestClient(app)
 
 
+def test_schema_migrations_upgrade_legacy_tables_and_are_idempotent(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+    from app.migrations import MIGRATIONS, run_migrations
+
+    database = tmp_path / "legacy-schema.db"
+    bind = create_engine("sqlite:///" + str(database))
+    with bind.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY, user_id VARCHAR(160), "
+            "direction VARCHAR(12), text TEXT, created_at DATETIME, handed_off BOOLEAN)"
+        )
+        connection.exec_driver_sql(
+            "CREATE TABLE contacts (user_id VARCHAR(160) PRIMARY KEY, "
+            "display_name VARCHAR(160), note TEXT, tags VARCHAR(500), blocked BOOLEAN)"
+        )
+        connection.exec_driver_sql(
+            "CREATE TABLE scheduled_posts (id INTEGER PRIMARY KEY, media_type VARCHAR(20), "
+            "media_url TEXT, caption TEXT, scheduled_for DATETIME, status VARCHAR(20), "
+            "container_id VARCHAR(160), published_media_id VARCHAR(160), permalink TEXT, "
+            "error TEXT, created_at DATETIME, updated_at DATETIME)"
+        )
+
+    first = run_migrations(bind)
+    assert first == [version for version, _ in MIGRATIONS]
+    message_columns = {item["name"] for item in inspect(bind).get_columns("messages")}
+    contact_columns = {item["name"] for item in inspect(bind).get_columns("contacts")}
+    scheduled_columns = {item["name"] for item in inspect(bind).get_columns("scheduled_posts")}
+    assert {"external_id", "reaction", "pinned", "saved"} <= message_columns
+    assert {"bot_enabled", "memory_summary", "chat_style", "follow_up_at"} <= contact_columns
+    assert {"attempts", "next_attempt_at", "locked_until"} <= scheduled_columns
+    assert inspect(bind).has_table("instagram_webhook_jobs")
+
+    second = run_migrations(bind)
+    assert second == []
+    with bind.connect() as connection:
+        versions = connection.execute(text("SELECT version FROM schema_migrations ORDER BY version")).scalars().all()
+    assert versions == [version for version, _ in MIGRATIONS]
+    bind.dispose()
+
+
 def test_health_is_public_and_minimal():
     response = client.get("/health")
     assert response.status_code == 200
