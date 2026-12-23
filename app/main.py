@@ -770,7 +770,7 @@ def dashboard_stats(req: Request, db: Session = Depends(get_db)):
         "bot_enabled": setting(db, "bot_enabled", "true") == "true",
         "human_takeover": setting(db, "human_takeover", "false") == "true",
         "ai_configured": bool(settings.ai_api_key),
-        "instagram_configured": bool(settings.meta_access_token and settings.instagram_account_id),
+        "instagram_configured": bool(operational_meta_token() and settings.instagram_account_id),
         "production_warnings": config_issues(),
     }
 
@@ -780,7 +780,7 @@ def setup_checklist(req: Request):
     admin(req)
     return {
         "items": [
-            {"key": "meta_token", "label": "Instagram / Meta access token", "configured": bool(settings.meta_access_token)},
+            {"key": "meta_token", "label": "Instagram / Meta access token", "configured": bool(operational_meta_token())},
             {"key": "account_id", "label": "Instagram professional account ID", "configured": bool(settings.instagram_account_id)},
             {"key": "app_id", "label": "Meta App ID (token verification)", "configured": bool(settings.meta_app_id)},
             {"key": "app_secret", "label": "Meta app secret for webhook signatures and token verification", "configured": bool(settings.meta_app_secret)},
@@ -1122,7 +1122,7 @@ async def manual_reply(user_id: str, payload: MessagePayload, req: Request, db: 
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
         raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
-    if not settings.meta_access_token or not settings.instagram_account_id:
+    if not operational_meta_token() or not settings.instagram_account_id:
         raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
     sent = await send_text(user_id, text)
     if not sent:
