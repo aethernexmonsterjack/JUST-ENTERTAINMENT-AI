@@ -1262,6 +1262,8 @@ def test_integration_diagnostics_require_manage_permission():
     assert client.post("/api/diagnostics/meta/check", json={}).status_code == 401
     assert client.post("/api/diagnostics/ai/check", json={}).status_code == 401
     assert client.post("/api/diagnostics/ai/image-check", json={}).status_code == 401
+    assert client.post("/api/diagnostics/ai/media-check", json={}).status_code == 401
+    assert client.post("/api/diagnostics/ai/image-edit-check", json={}).status_code == 401
 
 
 def test_operational_meta_token_prefers_explicit_page_token(monkeypatch):
