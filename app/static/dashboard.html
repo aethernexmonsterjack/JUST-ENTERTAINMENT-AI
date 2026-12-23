@@ -68,6 +68,25 @@
   <p class="muted">Create a recurring plan in the Safepay Dashboard first, then add its Plan ID to SAFEPAY_PLAN_ID. Never treat the return redirect as proof of payment; the signed webhook is authoritative.</p>
 </section>
 
+<section class="integration-diagnostics" id="integration-diagnostics" hidden>
+  <div class="section-heading"><div><h2>Live integration diagnostics</h2><p class="muted">Read-only Meta token, Page, permission and webhook checks. AI text check makes one tiny live request.</p></div></div>
+  <div class="grid">
+    <article>
+      <h3>Meta / Instagram</h3>
+      <p class="muted">Checks the current Facebook Login + linked Page integration. No token value is shown or saved here.</p>
+      <button id="meta-diagnostics-run" type="button">Check Meta connection</button>
+      <div id="meta-diagnostics-result" class="diagnostic-result" aria-live="polite"><p class="muted">Run the check after adding your Meta secrets in the hosting environment.</p></div>
+    </article>
+    <article>
+      <h3>AI provider</h3>
+      <p class="muted">Verifies API key acceptance and a real chat-completions response using the configured model.</p>
+      <button id="ai-diagnostics-run" type="button">Verify AI text API</button>
+      <button id="ai-image-diagnostics-run" type="button" class="secondary">Test image model (billable)</button>
+      <div id="ai-diagnostics-result" class="diagnostic-result" aria-live="polite"><p class="muted">Run the text check after adding AI_API_KEY and selecting a supported model.</p></div>
+    </article>
+  </div>
+</section>
+
 <section class="setup">
   <div class="section-heading"><div><h2>Connection & setup checklist</h2><p class="muted">Status only — add credentials in your hosting environment, never here.</p></div><button id="copy-webhook" class="secondary">Copy webhook URL</button></div>
   <div id="setup-items" class="checklist"><p class="muted">Checking configuration…</p></div>
