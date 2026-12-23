@@ -1258,6 +1258,32 @@ def test_bootstrap_owner_cannot_change_password_from_dashboard():
         assert response.status_code == 409
         assert "ADMIN_PASSWORD" in response.json()["detail"]
 
+def test_billable_ai_diagnostics_require_server_side_cost_confirmation(monkeypatch):
+    import app.main as main_module
+
+    called = {"count": 0}
+
+    async def fake_image_check():
+        called["count"] += 1
+        return {"ok": True, "stage": "complete"}
+
+    monkeypatch.setattr(main_module, "verify_ai_image_generation_access", fake_image_check)
+    owner = _owner_client()
+
+    missing = owner.post("/api/diagnostics/ai/image-check", json={})
+    assert missing.status_code == 400
+    assert "confirmation" in missing.json()["detail"].lower()
+    assert called["count"] == 0
+
+    confirmed = owner.post(
+        "/api/diagnostics/ai/image-check",
+        json={"confirm_cost": True},
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["ok"] is True
+    assert called["count"] == 1
+
+
 def test_integration_diagnostics_require_manage_permission():
     assert client.post("/api/diagnostics/meta/check", json={}).status_code == 401
     assert client.post("/api/diagnostics/ai/check", json={}).status_code == 401
