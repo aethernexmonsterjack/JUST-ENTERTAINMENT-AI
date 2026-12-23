@@ -17,7 +17,7 @@ from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -98,13 +98,15 @@ async def lifespan(application: FastAPI):
     scheduler_task = asyncio.create_task(scheduler_loop())
     cleanup_task = asyncio.create_task(media_cleanup_loop())
     webhook_task = asyncio.create_task(instagram_webhook_queue_loop())
+    safepay_task = asyncio.create_task(safepay_webhook_queue_loop())
     application.state.post_scheduler_task = scheduler_task
     application.state.media_cleanup_task = cleanup_task
     application.state.instagram_webhook_task = webhook_task
+    application.state.safepay_webhook_task = safepay_task
     try:
         yield
     finally:
-        for task in (scheduler_task, cleanup_task, webhook_task):
+        for task in (scheduler_task, cleanup_task, webhook_task, safepay_task):
             task.cancel()
         for task in (scheduler_task, cleanup_task):
             try:
@@ -2231,25 +2233,69 @@ async def safepay_auth_token() -> str:
     return _SAFEPAY_AUTH_TOKEN
 
 
+SAFEPAY_WEBHOOK_MAX_ATTEMPTS = 8
+SAFEPAY_WEBHOOK_BATCH_SIZE = 20
+SAFEPAY_WEBHOOK_LEASE_SECONDS = 300
+
+
 def process_safepay_webhook_event(event_id: str):
-    """Process a persisted, verified Safepay event after the HTTP 200 acknowledgement."""
+    """Atomically claim and process one persisted, verified Safepay webhook event."""
+    now = utc_naive_now()
+    lease_until = now + timedelta(seconds=SAFEPAY_WEBHOOK_LEASE_SECONDS)
+    eligible = or_(
+        and_(
+            SafepayWebhookEvent.status == "pending",
+            or_(
+                SafepayWebhookEvent.next_attempt_at.is_(None),
+                SafepayWebhookEvent.next_attempt_at <= now,
+            ),
+        ),
+        and_(
+            SafepayWebhookEvent.status == "processing",
+            SafepayWebhookEvent.locked_until.is_not(None),
+            SafepayWebhookEvent.locked_until <= now,
+        ),
+    )
     with Session(engine) as db:
         stored = db.get(SafepayWebhookEvent, event_id)
         if not stored or stored.processed_at:
-            return
-        stored.attempts = int(stored.attempts or 0) + 1
-        stored.last_error = ""
+            return False
+        attempts = int(stored.attempts or 0) + 1
+        claim = db.execute(
+            update(SafepayWebhookEvent)
+            .where(
+                SafepayWebhookEvent.event_id == event_id,
+                SafepayWebhookEvent.processed_at.is_(None),
+                eligible,
+            )
+            .values(
+                status="processing",
+                attempts=attempts,
+                locked_until=lease_until,
+                last_error="",
+            )
+        )
+        if claim.rowcount != 1:
+            db.rollback()
+            return False
+        raw_payload = stored.payload
         db.commit()
-        payload = json.loads(stored.payload)
 
     try:
+        payload = json.loads(raw_payload)
+        if not isinstance(payload, dict):
+            raise ValueError("Safepay webhook payload must be a JSON object")
         event_type = str(payload.get("type") or "")
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
         reference = str(data.get("reference") or "")
         with Session(engine) as db:
             stored = db.get(SafepayWebhookEvent, event_id)
-            if not stored or stored.processed_at:
-                return
+            if (
+                not stored or stored.processed_at
+                or stored.status != "processing"
+                or stored.locked_until != lease_until
+            ):
+                return False
             subscription = db.get(BillingSubscription, reference) if reference else None
 
             if subscription:
@@ -2290,16 +2336,74 @@ def process_safepay_webhook_event(event_id: str):
 
             # A standalone payment.succeeded event has no subscription correlation
             # and is deliberately not an activation signal for recurring billing.
+            stored.status = "processed"
             stored.processed_at = datetime.now(timezone.utc)
+            stored.payload = ""
+            stored.next_attempt_at = None
+            stored.locked_until = None
             stored.last_error = ""
             db.commit()
+        return True
     except Exception as exc:
-        logger.exception("Safepay webhook processing failed for event %s", event_id)
+        final_failure = attempts >= SAFEPAY_WEBHOOK_MAX_ATTEMPTS
+        retry_at = utc_naive_now() + timedelta(
+            seconds=min(3600, 5 * (2 ** max(0, attempts - 1)))
+        )
         with Session(engine) as db:
             stored = db.get(SafepayWebhookEvent, event_id)
-            if stored and not stored.processed_at:
+            if (
+                stored and not stored.processed_at
+                and stored.status == "processing"
+                and stored.locked_until == lease_until
+            ):
+                stored.status = "failed" if final_failure else "pending"
+                stored.next_attempt_at = None if final_failure else retry_at
+                stored.locked_until = None
                 stored.last_error = (exc.__class__.__name__ + ": " + str(exc))[:1000]
                 db.commit()
+        logger.exception("Safepay webhook processing failed for event %s", event_id)
+        return False
+
+
+async def process_safepay_queue_once(limit: int = SAFEPAY_WEBHOOK_BATCH_SIZE) -> int:
+    now = utc_naive_now()
+    eligible = or_(
+        and_(
+            SafepayWebhookEvent.status == "pending",
+            or_(
+                SafepayWebhookEvent.next_attempt_at.is_(None),
+                SafepayWebhookEvent.next_attempt_at <= now,
+            ),
+        ),
+        and_(
+            SafepayWebhookEvent.status == "processing",
+            SafepayWebhookEvent.locked_until.is_not(None),
+            SafepayWebhookEvent.locked_until <= now,
+        ),
+    )
+    with Session(engine) as db:
+        event_ids = db.scalars(
+            select(SafepayWebhookEvent.event_id)
+            .where(eligible, SafepayWebhookEvent.processed_at.is_(None))
+            .order_by(SafepayWebhookEvent.received_at.asc())
+            .limit(min(max(int(limit), 1), 50))
+        ).all()
+    for event_id in event_ids:
+        await asyncio.to_thread(process_safepay_webhook_event, event_id)
+    return len(event_ids)
+
+
+async def safepay_webhook_queue_loop():
+    """Recover pending Safepay events after restarts and retry transient processing failures."""
+    while True:
+        try:
+            processed = await process_safepay_queue_once()
+            await asyncio.sleep(0.25 if processed else 2)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Safepay webhook queue worker tick failed")
+            await asyncio.sleep(5)
 
 
 def serialize_billing_subscription(item: BillingSubscription):
@@ -2335,7 +2439,12 @@ def billing_status(req: Request, db: Session = Depends(get_db)):
         "latest_subscription": serialize_billing_subscription(latest) if latest else None,
         "webhook_events": int(db.scalar(select(func.count(SafepayWebhookEvent.event_id))) or 0),
         "failed_webhooks": int(db.scalar(
-            select(func.count(SafepayWebhookEvent.event_id)).where(SafepayWebhookEvent.last_error != "")
+            select(func.count(SafepayWebhookEvent.event_id)).where(SafepayWebhookEvent.status == "failed")
+        ) or 0),
+        "pending_webhooks": int(db.scalar(
+            select(func.count(SafepayWebhookEvent.event_id)).where(
+                SafepayWebhookEvent.status.in_(("pending", "processing"))
+            )
         ) or 0),
     }
 
@@ -2401,26 +2510,35 @@ async def create_billing_checkout(
 
 
 @app.post("/api/billing/webhooks/{event_id}/retry")
-def retry_safepay_webhook(event_id: str, req: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def retry_safepay_webhook(event_id: str, req: Request, db: Session = Depends(get_db)):
     owner_admin(req)
+    protect_browser(req)
     stored = db.get(SafepayWebhookEvent, event_id)
     if not stored:
         raise HTTPException(status_code=404, detail="Webhook event not found.")
     if stored.processed_at:
         return {"ok": True, "status": "already_processed"}
-    background_tasks.add_task(process_safepay_webhook_event, event_id)
+    if stored.status == "processing" and stored.locked_until and stored.locked_until > utc_naive_now():
+        return {"ok": True, "status": "processing"}
+    stored.status = "pending"
+    stored.attempts = 0
+    stored.next_attempt_at = utc_naive_now()
+    stored.locked_until = None
+    stored.last_error = ""
+    db.commit()
     return {"ok": True, "status": "retry_queued"}
 
 
 @app.post("/webhooks/safepay")
-async def safepay_webhook(
-    req: Request,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-):
+async def safepay_webhook(req: Request, db: Session = Depends(get_db)):
     if not settings.safepay_webhook_secret:
         raise HTTPException(status_code=503, detail="SAFEPAY_WEBHOOK_SECRET is not configured.")
-    raw = await req.body()
+    raw_buffer = bytearray()
+    async for chunk in req.stream():
+        raw_buffer.extend(chunk)
+        if len(raw_buffer) > 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Safepay webhook payload is too large.")
+    raw = bytes(raw_buffer)
     supplied = req.headers.get("x-sfpy-signature", "").strip().lower()
     if supplied.startswith("sha256="):
         supplied = supplied[7:]
@@ -2445,23 +2563,29 @@ async def safepay_webhook(
 
     existing = db.get(SafepayWebhookEvent, event_id)
     if existing:
-        if not existing.processed_at:
-            background_tasks.add_task(process_safepay_webhook_event, event_id)
+        if not existing.processed_at and existing.status == "failed":
+            existing.status = "pending"
+            existing.attempts = 0
+            existing.next_attempt_at = utc_naive_now()
+            existing.locked_until = None
+            existing.last_error = ""
+            db.commit()
         return {"status": "duplicate_acknowledged"}
 
     db.add(SafepayWebhookEvent(
         event_id=event_id,
         event_type=event_type,
         payload=raw.decode("utf-8"),
+        attempts=0,
+        status="pending",
+        next_attempt_at=utc_naive_now(),
     ))
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        background_tasks.add_task(process_safepay_webhook_event, event_id)
         return {"status": "duplicate_acknowledged"}
 
-    background_tasks.add_task(process_safepay_webhook_event, event_id)
     return {"status": "accepted"}
 
 

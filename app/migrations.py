@@ -66,11 +66,26 @@ def _query_indexes(connection) -> None:
     )
 
 
+def _safepay_webhook_queue(connection) -> None:
+    _ensure_columns(connection, "safepay_webhook_events", (
+        ("status", "VARCHAR(16) NOT NULL DEFAULT 'pending'"),
+        ("next_attempt_at", "TIMESTAMP NULL"),
+        ("locked_until", "TIMESTAMP NULL"),
+    ))
+    connection.exec_driver_sql(
+        "UPDATE safepay_webhook_events SET status='processed' WHERE processed_at IS NOT NULL"
+    )
+    connection.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_safepay_webhook_events_status ON safepay_webhook_events (status)"
+    )
+
+
 MIGRATIONS = (
     ("20261223_0001_messages_metadata", _messages_metadata),
     ("20261223_0002_contact_inbox_fields", _contact_automation_and_inbox_fields),
     ("20261223_0003_scheduled_post_retries", _scheduled_post_leases_and_retries),
     ("20261223_0004_query_indexes", _query_indexes),
+    ("20261223_0005_safepay_webhook_queue", _safepay_webhook_queue),
 )
 
 

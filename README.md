@@ -265,3 +265,8 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Database tables are created from SQLAlchemy metadata and existing tables are upgraded through the versioned `schema_migrations` ledger.
 - Migrations are idempotent: a revision is recorded only after its column/index changes succeed, and restarts skip recorded revisions. The runner upgrades legacy message, contact and scheduled-post columns while preserving existing rows.
 - Keep a verified database backup before production upgrades. Use a durable database volume and do not run destructive schema changes against the only copy of production data.
+
+## Durable Safepay webhook processing
+- The signed webhook endpoint persists verified events before returning HTTP 200. A database-backed worker claims pending records with atomic five-minute leases and picks them up after application restarts.
+- Transient processing errors retry up to eight times with exponential backoff. Exhausted events remain failed and can be requeued by the owner through the existing billing webhook retry endpoint.
+- Successfully processed payload bodies are cleared. The queue does not activate a recurring subscription from a standalone one-time payment event; only a verified subscription lifecycle event matched to a local subscription can change its state.

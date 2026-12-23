@@ -39,6 +39,10 @@ def test_schema_migrations_upgrade_legacy_tables_and_are_idempotent(tmp_path):
     assert {"bot_enabled", "memory_summary", "chat_style", "follow_up_at"} <= contact_columns
     assert {"attempts", "next_attempt_at", "locked_until"} <= scheduled_columns
     assert inspect(bind).has_table("instagram_webhook_jobs")
+    safepay_columns = {
+        item["name"] for item in inspect(bind).get_columns("safepay_webhook_events")
+    }
+    assert {"status", "next_attempt_at", "locked_until"} <= safepay_columns
 
     second = run_migrations(bind)
     assert second == []
@@ -1299,6 +1303,7 @@ def test_safepay_webhook_hmac_deduplication_and_subscription_activation(monkeypa
     from app.config import settings
     from app.db import SessionLocal
     from app.models import BillingSubscription, SafepayWebhookEvent
+    from app.main import process_safepay_webhook_event
 
     secret = "test-safepay-webhook-secret"
     reference = "sub_local_webhook_test"
@@ -1336,6 +1341,11 @@ def test_safepay_webhook_hmac_deduplication_and_subscription_activation(monkeypa
     response = send(created)
     assert response.status_code == 200
     with SessionLocal() as db:
+        queued = db.get(SafepayWebhookEvent, "evt_safepay_created_001")
+        assert queued.status == "pending"
+        assert queued.processed_at is None
+    process_safepay_webhook_event("evt_safepay_created_001")
+    with SessionLocal() as db:
         item = db.get(BillingSubscription, reference)
         assert item.status == "pending"
         assert item.safepay_subscription_id == "sub_provider_001"
@@ -1354,6 +1364,7 @@ def test_safepay_webhook_hmac_deduplication_and_subscription_activation(monkeypa
     }
     response = send(succeeded)
     assert response.status_code == 200
+    process_safepay_webhook_event("evt_safepay_paid_001")
     duplicate = send(succeeded)
     assert duplicate.status_code == 200
     with SessionLocal() as db:
@@ -1395,9 +1406,60 @@ def test_safepay_webhook_rejects_invalid_signatures_and_ignores_one_time_payment
     signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     good = client.post("/webhooks/safepay", content=raw, headers={"X-SFPY-SIGNATURE": signature})
     assert good.status_code == 200
+    from app.main import process_safepay_webhook_event
+    process_safepay_webhook_event("evt_standalone_payment")
     with SessionLocal() as db:
         item = db.get(BillingSubscription, reference)
         assert item.status == "pending"
+
+
+def test_safepay_webhook_queue_retries_after_transient_processing_failure():
+    import json
+    from datetime import timedelta
+    from app.db import SessionLocal
+    from app.main import process_safepay_webhook_event, utc_naive_now
+    from app.models import BillingSubscription, SafepayWebhookEvent
+
+    event_id = "evt_safepay_retry_test"
+    reference = "sub_safepay_retry_test"
+    payload = {
+        "token": event_id,
+        "type": "subscription.payment.succeeded",
+        "data": {"reference": reference, "transaction_id": "txn_retry_success"},
+    }
+    with SessionLocal() as db:
+        db.add(BillingSubscription(reference=reference, plan_id="plan_test", status="pending"))
+        db.add(SafepayWebhookEvent(
+            event_id=event_id,
+            event_type=payload["type"],
+            payload="{invalid json",
+            status="pending",
+            next_attempt_at=utc_naive_now() - timedelta(seconds=1),
+        ))
+        db.commit()
+
+    assert process_safepay_webhook_event(event_id) is False
+    with SessionLocal() as db:
+        job = db.get(SafepayWebhookEvent, event_id)
+        assert job.status == "pending"
+        assert job.attempts == 1
+        assert "JSONDecodeError" in job.last_error
+        job.payload = json.dumps(payload)
+        job.next_attempt_at = utc_naive_now() - timedelta(seconds=1)
+        db.commit()
+
+    assert process_safepay_webhook_event(event_id) is True
+    with SessionLocal() as db:
+        job = db.get(SafepayWebhookEvent, event_id)
+        subscription = db.get(BillingSubscription, reference)
+        assert job.status == "processed"
+        assert job.payload == ""
+        assert job.processed_at is not None
+        assert subscription.status == "active"
+        assert subscription.last_transaction_id == "txn_retry_success"
+        db.delete(job)
+        db.delete(subscription)
+        db.commit()
 
 
 def test_safepay_checkout_requires_webhook_secret_even_with_plan_and_merchant_key(monkeypatch):
