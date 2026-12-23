@@ -29,6 +29,21 @@ def test_schema_migrations_upgrade_legacy_tables_and_are_idempotent(tmp_path):
             "container_id VARCHAR(160), published_media_id VARCHAR(160), permalink TEXT, "
             "error TEXT, created_at DATETIME, updated_at DATETIME)"
         )
+        connection.exec_driver_sql(
+            "CREATE TABLE safepay_webhook_events (event_id VARCHAR(160) PRIMARY KEY, "
+            "event_type VARCHAR(100), payload TEXT, attempts INTEGER, last_error TEXT, "
+            "received_at DATETIME, processed_at DATETIME)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO safepay_webhook_events "
+            "(event_id,event_type,payload,attempts,last_error,received_at,processed_at) "
+            "VALUES ('old-processed','subscription.created','{}',1,'','2026-01-01','2026-01-01')"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO safepay_webhook_events "
+            "(event_id,event_type,payload,attempts,last_error,received_at,processed_at) "
+            "VALUES ('old-pending','subscription.created','{}',0,'','2026-01-01',NULL)"
+        )
 
     first = run_migrations(bind)
     assert first == [version for version, _ in MIGRATIONS]
@@ -43,6 +58,11 @@ def test_schema_migrations_upgrade_legacy_tables_and_are_idempotent(tmp_path):
         item["name"] for item in inspect(bind).get_columns("safepay_webhook_events")
     }
     assert {"status", "next_attempt_at", "locked_until"} <= safepay_columns
+    with bind.connect() as connection:
+        states = dict(connection.execute(
+            text("SELECT event_id, status FROM safepay_webhook_events")
+        ).all())
+    assert states == {"old-processed": "processed", "old-pending": "pending"}
 
     second = run_migrations(bind)
     assert second == []
