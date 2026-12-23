@@ -172,7 +172,7 @@ async def _discover_models(client: httpx.AsyncClient, provider: Provider) -> lis
     try:
         timeout = max(1.0, min(5.0, float(_setting("ai_model_discovery_timeout_seconds", 3))))
         response = await client.get(provider.base + "/models", headers={"Authorization": "Bearer " + provider.key}, timeout=httpx.Timeout(timeout, connect=min(2.0, timeout)))
-        if not response.is_success:
+        if not getattr(response, "is_success", 200 <= int(getattr(response, "status_code", 500)) < 300):
             _MODEL_CACHE[cache_key] = (now + 60, [])
             return []
         payload = response.json()
@@ -271,7 +271,7 @@ async def chat_completion_with_fallback(client: httpx.AsyncClient, messages: lis
         try:
             model = await select_provider_model(client, provider, text)
             response = await client.post(provider.base + "/chat/completions", headers={"Authorization": "Bearer " + provider.key, "Content-Type": "application/json", "Accept": "application/json"}, json=_payload(model, messages, max_tokens, temperature), timeout=httpx.Timeout(timeout, connect=min(5.0, timeout)))
-            if not response.is_success:
+            if not getattr(response, "is_success", 200 <= int(getattr(response, "status_code", 500)) < 300):
                 _cooldown(provider, response.status_code, response.headers.get("retry-after"))
                 log.warning("AI provider %s returned HTTP %s; trying the next provider.", provider.id, response.status_code)
                 continue
