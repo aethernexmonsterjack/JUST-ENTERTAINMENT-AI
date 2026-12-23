@@ -24,10 +24,10 @@ This is an expanded starter, not a fully production-certified platform. Schedule
 
 ## Instagram media understanding
 - Incoming image and story-mention attachments are passed to the configured vision-capable AI model for descriptions.
-- Incoming voice/audio attachments are transcribed through the configured OpenAI-compatible transcription endpoint (`whisper-1`).
+- Incoming voice/audio attachments are transcribed through the configured OpenAI-compatible transcription endpoint (`AI_TRANSCRIPTION_MODEL`, default `gpt-transcribe`).
 - Incoming video/Reel attachments are previewed in the admin media studio; FFmpeg extracts a representative frame for image understanding and audio for transcription.
 - Admin inbox supports image, video and audio playback where Meta provides an accessible media URL.
-- Media processing requires valid Meta webhook subscriptions/permissions and an AI provider supporting the configured vision and transcription endpoints. Story/reel events vary by Meta API access; this implementation processes media attachments delivered through messaging webhooks and does not scrape public stories or reels.
+- Media processing requires valid Meta webhook subscriptions/permissions and an AI provider supporting the configured vision and transcription endpoints. The legacy `whisper-1` model is scheduled for retirement on 26 February 2027; set `AI_TRANSCRIPTION_MODEL` to a supported current transcription model. Story/reel events vary by Meta API access; this implementation processes media attachments delivered through messaging webhooks and does not scrape public stories or reels.
 - Media URLs are stored as provided by Meta and may expire. Keep the admin panel private; do not share preview links.
 
 ## Admin features added
@@ -225,7 +225,7 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 ## Meta and AI integration verification
 - Follow [docs/META_AND_AI_SETUP.md](docs/META_AND_AI_SETUP.md) for Meta app credentials, Page and User token setup, permission mapping, webhooks, App Review preparation, and AI provider configuration.
 - The dashboard's **Live integration diagnostics** performs actual read-only Meta Graph checks and an actual low-token AI chat-completions check. The result never returns the secret values.
-- The optional image model diagnostic sends one low-quality image-generation request and may be billable; it must be manually confirmed in the dashboard.
+- The optional AI diagnostics can live-test chat completions, image understanding, audio transcription, image generation and reference-image editing. The vision/audio check uses a small synthetic image and a one-second silent WAV. Image generation/edit tests can incur provider charges; all billable tests require a separate dashboard confirmation.
 - The project now prefers `META_PAGE_ACCESS_TOKEN` for all Graph API and Instagram messaging sends; `META_ACCESS_TOKEN` remains a backward-compatible fallback.
 - Public privacy URLs: `/privacy` and `/data-deletion`. Configure `APP_OPERATOR_NAME` and `PRIVACY_CONTACT_EMAIL`. Admins can delete a contact's local database records from its contact controls; exported backups and Meta/Instagram copies are not deleted automatically.
 - Meta's Facebook Login API requires a linked Page for the Instagram Professional account. Do not swap to the separate Instagram Login permission set without implementing that integration flow.
