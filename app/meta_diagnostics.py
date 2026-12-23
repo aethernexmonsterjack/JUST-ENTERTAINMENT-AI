@@ -42,8 +42,11 @@ class MetaDiagnosticError(RuntimeError):
 
 def _graph_url(path: str) -> str:
     host = (settings.meta_api_host or "").strip().lower()
-    if host not in {"graph.facebook.com", "graph.instagram.com"}:
-        raise MetaDiagnosticError("META_API_HOST must be graph.facebook.com or graph.instagram.com.")
+    if host != "graph.facebook.com":
+        raise MetaDiagnosticError(
+            "This repository's diagnostics support Facebook Login on graph.facebook.com. "
+            "Instagram Login on graph.instagram.com requires a different OAuth and permission implementation."
+        )
     version = (settings.meta_graph_version or "").strip()
     if not version or not version.startswith("v") or not version[1:].replace(".", "").isdigit():
         raise MetaDiagnosticError("META_GRAPH_VERSION must be a version such as v27.0.")
