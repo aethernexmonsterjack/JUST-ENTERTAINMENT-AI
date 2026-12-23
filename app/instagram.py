@@ -3,18 +3,27 @@ import logging
 import httpx
 
 from app.config import settings
+from app.meta_api import MetaAPIError, graph_base
 
 logger = logging.getLogger(__name__)
+
+
+def _messages_url() -> str:
+    try:
+        return f"{graph_base()}/{settings.instagram_account_id}/messages"
+    except MetaAPIError:
+        logger.error("Instagram messaging disabled: unsupported Meta Graph API host")
+        return ""
+
 
 
 async def send_text(recipient: str, text: str) -> bool:
     if not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id:
         return False
 
-    url = (
-        f"https://{settings.meta_api_host}/{settings.meta_graph_version}/"
-        f"{settings.instagram_account_id}/messages"
-    )
+    url = _messages_url()
+    if not url:
+        return False
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
             response = await client.post(
@@ -30,7 +39,7 @@ async def send_text(recipient: str, text: str) -> bool:
                 logger.warning("Instagram send failed: status=%s body=%s", response.status_code, response.text[:500])
                 return False
             return True
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, MetaAPIError) as exc:
         logger.warning("Instagram send request failed: %s", exc.__class__.__name__)
         return False
 
@@ -74,7 +83,9 @@ async def send_reaction(recipient: str, message_id: str, emoji: str | None = Non
     """React to or remove a reaction from a specific Instagram DM message."""
     if not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id or not recipient or not message_id:
         return False
-    url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
+    url = _messages_url()
+    if not url:
+        return False
     payload = {"message_id": message_id}
     body = {"recipient": {"id": recipient}, "sender_action": "react" if emoji else "unreact", "payload": payload}
     if emoji:
