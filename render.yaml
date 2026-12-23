@@ -15,7 +15,15 @@ services:
         sync: false
       - key: META_VERIFY_TOKEN
         sync: false
+      - key: META_APP_ID
+        sync: false
       - key: META_APP_SECRET
+        sync: false
+      - key: META_USER_ACCESS_TOKEN
+        sync: false
+      - key: META_PAGE_ID
+        sync: false
+      - key: META_PAGE_ACCESS_TOKEN
         sync: false
       - key: META_ACCESS_TOKEN
         sync: false
@@ -26,4 +34,14 @@ services:
       - key: META_API_HOST
         value: graph.facebook.com
       - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: AI_MODEL
+        sync: false
+      - key: AI_FALLBACK_MODEL
+        sync: false
+      - key: AI_IMAGE_MODEL
+        sync: false
+      - key: PRIVACY_CONTACT_EMAIL
         sync: false
