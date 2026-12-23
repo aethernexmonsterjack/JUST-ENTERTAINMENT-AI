@@ -149,10 +149,8 @@ function renderMetaDiagnostics(data){
 }
 function renderAiDiagnostics(data){
   const box=$('ai-diagnostics-result');
-  const fields=[
-    diagnosticHtml('Live chat API',data.ok,data.message),
-    diagnosticHtml('Selected model',data.ok===true?true:false,data.model||data.stage||'No model selected'),
-  ];
+  const fields=[diagnosticHtml('Diagnostic result',data.ok,data.message||data.stage||'No result returned')];
+  if(data.model)fields.push(diagnosticHtml('Selected model',data.ok===true?true:data.ok===false?false:null,data.model));
   if(data.provider_host)fields.push(diagnosticHtml('Provider host',true,data.provider_host));
   if(data.http_status)fields.push(diagnosticHtml('HTTP response',data.ok,data.http_status+' · request ID '+(data.request_id||'not supplied')));
   if(data.models_endpoint_status)fields.push(diagnosticHtml('Models endpoint',data.models_endpoint_status>=200&&data.models_endpoint_status<300,data.models_endpoint_status+' · '+(data.available_models||[]).slice(0,12).join(', ')));
