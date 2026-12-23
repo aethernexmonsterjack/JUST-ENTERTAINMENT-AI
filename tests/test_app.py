@@ -1465,3 +1465,131 @@ def test_admin_can_delete_a_contact_and_its_local_conversation_data():
 
 def test_contact_data_deletion_requires_admin_login():
     assert client.delete("/api/privacy/contacts/nonexistent-contact").status_code == 401
+
+def _meta_signed_request(app_secret, user_id):
+    import base64
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    payload = {
+        "algorithm": "HMAC-SHA256",
+        "user_id": user_id,
+        "expires": int(time.time()) + 600,
+    }
+    encoded_payload = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    signature = hmac.new(
+        app_secret.encode("utf-8"), encoded_payload.encode("ascii"), hashlib.sha256
+    ).digest()
+    encoded_signature = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+    return encoded_signature + "." + encoded_payload
+
+
+def test_meta_data_deletion_callback_verifies_signature_and_purges_local_data(monkeypatch, tmp_path):
+    import uuid
+    from datetime import datetime
+    from app.config import settings
+    import app.main as main_module
+    from app.db import SessionLocal
+    from app.models import (
+        AuditEvent, Contact, DataDeletionRequest, MediaAsset, Message,
+        ProcessedWebhookEvent, ScheduledPost,
+    )
+
+    app_secret = "test-meta-app-secret-for-deletion"
+    user_id = "meta-app-scoped-user-" + uuid.uuid4().hex
+    contact_id = "deletion_contact_" + uuid.uuid4().hex[:16]
+    voice_file = tmp_path / (uuid.uuid4().hex + ".mp3")
+    voice_file.write_bytes(b"test audio bytes")
+
+    monkeypatch.setattr(settings, "meta_app_secret", app_secret)
+    monkeypatch.setattr(settings, "public_base_url", "https://app.example.com")
+    monkeypatch.setattr(main_module, "VOICE_UPLOAD_DIR", tmp_path)
+    with SessionLocal() as db:
+        db.add(Contact(user_id=contact_id, display_name="Delete callback test"))
+        db.add(Message(user_id=contact_id, direction="in", text="private conversation"))
+        db.add(MediaAsset(
+            user_id=contact_id, media_type="audio",
+            media_url="https://cdn.example.com/audio.mp3",
+            mime_type="audio/mpeg", analysis="private transcript",
+        ))
+        db.add(ScheduledPost(
+            media_type="IMAGE", media_url="https://cdn.example.com/post.jpg",
+            caption="private scheduled draft", scheduled_for=datetime.utcnow(),
+            status="scheduled",
+        ))
+        db.add(ProcessedWebhookEvent(event_id="meta-deletion-test-event"))
+        db.add(AuditEvent(action="test_private_event", details="private audit data"))
+        db.commit()
+
+    signed = _meta_signed_request(app_secret, user_id)
+    with TestClient(app) as meta_client:
+        response = meta_client.post(
+            "/webhooks/meta/data-deletion",
+            data={"signed_request": signed},
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        code = result["confirmation_code"]
+        assert len(code) == 32
+        assert result["url"] == "https://app.example.com/deletion-status?code=" + code
+        status = meta_client.get("/deletion-status", params={"code": code})
+        assert status.status_code == 200
+        assert "completed" in status.text.casefold()
+        assert "private conversation" not in status.text
+
+    assert not voice_file.exists()
+    with SessionLocal() as db:
+        deletion = db.get(DataDeletionRequest, code)
+        assert deletion is not None
+        assert deletion.status == "completed"
+        assert deletion.deleted_messages >= 1
+        assert deletion.deleted_contacts >= 1
+        assert deletion.deleted_media_records >= 1
+        assert deletion.deleted_scheduled_posts >= 1
+        assert db.get(Contact, contact_id) is None
+        assert db.query(Message).filter(Message.user_id == contact_id).count() == 0
+        assert db.query(MediaAsset).filter(MediaAsset.user_id == contact_id).count() == 0
+        assert db.query(ScheduledPost).count() == 0
+        assert db.get(ProcessedWebhookEvent, "meta-deletion-test-event") is None
+
+
+def test_meta_data_deletion_callback_rejects_invalid_signature_without_deleting(monkeypatch):
+    import uuid
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.main import signer
+    from app.models import Contact
+
+    contact_id = "keep_" + uuid.uuid4().hex[:18]
+    monkeypatch.setattr(settings, "meta_app_secret", "valid-meta-app-secret")
+    with SessionLocal() as db:
+        db.add(Contact(user_id=contact_id, display_name="Keep on invalid signature"))
+        db.commit()
+
+    with TestClient(app) as meta_client:
+        response = meta_client.post(
+            "/webhooks/meta/data-deletion",
+            data={"signed_request": "invalid.signature"},
+        )
+        assert response.status_code == 401
+
+    with SessionLocal() as db:
+        assert db.get(Contact, contact_id) is not None
+        db.delete(db.get(Contact, contact_id))
+        db.commit()
+
+
+def test_meta_data_deletion_callback_requires_app_secret_and_public_https(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "meta_app_secret", "")
+    with TestClient(app) as meta_client:
+        missing_secret = meta_client.post(
+            "/webhooks/meta/data-deletion",
+            data={"signed_request": "anything.anything"},
+        )
+        assert missing_secret.status_code == 503
