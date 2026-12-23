@@ -4,10 +4,15 @@ The text check makes one tiny chat request. Image generation is a separate, expl
 invoked test because it can create billable output.
 """
 import base64
+import io
+import struct
+import wave
+import zlib
 from urllib.parse import urlsplit
 
 import httpx
 
+from app.ai import build_chat_completion_payload, select_chat_model
 from app.config import settings
 
 
@@ -179,6 +184,39 @@ async def verify_ai_chat_access() -> dict:
         return {"ok": False, "stage": "response", "message": "AI provider returned an unexpected response format."}
 
 
+
+def _diagnostic_png(width: int = 64, height: int = 64) -> bytes:
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc)
+
+    rows = []
+    for y in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            row.extend((40 + (x * 3) % 180, 80 + (y * 2) % 150, 210 - (x + y) % 120))
+        rows.append(bytes(row))
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _diagnostic_silent_wav(duration_seconds: float = 1.0) -> bytes:
+    sample_rate = 16000
+    frames = max(1600, int(sample_rate * duration_seconds))
+    output = io.BytesIO()
+    with wave.open(output, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(sample_rate)
+        audio.writeframes(b"\x00\x00" * frames)
+    return output.getvalue()
+
+
 async def verify_ai_image_generation_access() -> dict:
     if not settings.ai_api_key:
         return {"ok": False, "stage": "configuration", "message": "AI_API_KEY is not configured."}
@@ -237,3 +275,149 @@ async def verify_ai_image_generation_access() -> dict:
         return {"ok": False, "stage": "network", "message": f"Image provider network request failed ({exc.__class__.__name__})."}
     except (KeyError, TypeError, ValueError):
         return {"ok": False, "stage": "response", "message": "Image provider returned an unexpected response format."}
+
+
+
+async def verify_ai_vision_and_transcription_access() -> dict:
+    """Verify the two multimodal paths used for inbound Instagram media."""
+    if not settings.ai_api_key:
+        return {"ok": False, "stage": "configuration", "message": "AI_API_KEY is not configured."}
+    try:
+        base = _base_url()
+        headers = {"Authorization": f"Bearer {settings.ai_api_key}"}
+        steps = {}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10)) as client:
+            png = _diagnostic_png()
+            encoded = base64.b64encode(png).decode("ascii")
+            messages = [
+                {"role": "system", "content": "This is a capability test. Briefly describe the geometric colours in the attached image."},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Describe the simple test image in one short sentence."},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}},
+                ]},
+            ]
+            model = await select_chat_model(client, "Describe the simple test image.")
+            try:
+                body = build_chat_completion_payload(model, messages, 80)
+                response = await client.post(base + "/chat/completions", headers=headers, json=body)
+                if response.is_success:
+                    payload = response.json()
+                    choices = payload.get("choices") or []
+                    content = choices[0].get("message", {}).get("content") if choices else None
+                    ok = isinstance(content, str) and bool(content.strip())
+                    steps["vision"] = {
+                        "ok": ok,
+                        "model": model,
+                        "http_status": response.status_code,
+                        "message": "Live image-understanding request succeeded." if ok else "Provider returned no image-understanding text.",
+                        "request_id": response.headers.get("x-request-id", ""),
+                    }
+                else:
+                    steps["vision"] = {
+                        "ok": False, "model": model, "http_status": response.status_code,
+                        "message": _provider_error(response),
+                        "request_id": response.headers.get("x-request-id", ""),
+                    }
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                steps["vision"] = {"ok": False, "model": model, "message": "Image-understanding request failed or returned an invalid response."}
+
+            wav_data = _diagnostic_silent_wav()
+            try:
+                response = await client.post(
+                    base + "/audio/transcriptions",
+                    headers=headers,
+                    data={"model": settings.ai_transcription_model},
+                    files={"file": ("diagnostic-silence.wav", wav_data, "audio/wav")},
+                )
+                if response.is_success:
+                    payload = response.json()
+                    transcription = payload.get("text", "") if isinstance(payload, dict) else ""
+                    steps["transcription"] = {
+                        "ok": isinstance(transcription, str),
+                        "model": settings.ai_transcription_model,
+                        "http_status": response.status_code,
+                        "message": "Live transcription endpoint accepted a valid WAV test file.",
+                        "transcript_characters": len(transcription) if isinstance(transcription, str) else 0,
+                        "request_id": response.headers.get("x-request-id", ""),
+                    }
+                else:
+                    steps["transcription"] = {
+                        "ok": False, "model": settings.ai_transcription_model,
+                        "http_status": response.status_code, "message": _provider_error(response),
+                        "request_id": response.headers.get("x-request-id", ""),
+                    }
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                steps["transcription"] = {
+                    "ok": False, "model": settings.ai_transcription_model,
+                    "message": "Audio transcription request failed or returned an invalid response.",
+                }
+
+        ok = all(item.get("ok") is True for item in steps.values()) and len(steps) == 2
+        return {
+            "ok": ok,
+            "stage": "complete" if ok else "partial",
+            "message": "Live vision and audio-transcription checks completed." if ok else "One or more multimodal checks need attention.",
+            "steps": steps,
+        }
+    except httpx.TimeoutException:
+        return {"ok": False, "stage": "network", "message": "Multimodal provider request timed out."}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "stage": "network", "message": f"Multimodal provider network request failed ({exc.__class__.__name__})."}
+    except (ValueError, TypeError, KeyError):
+        return {"ok": False, "stage": "response", "message": "Multimodal provider returned an unexpected response format."}
+
+
+async def verify_ai_image_edit_access() -> dict:
+    """Send one small PNG reference to the configured image-edit endpoint."""
+    if not settings.ai_api_key:
+        return {"ok": False, "stage": "configuration", "message": "AI_API_KEY is not configured."}
+    try:
+        base = _base_url()
+        png = _diagnostic_png()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(180, connect=10)) as client:
+            response = await client.post(
+                base + "/images/edits",
+                headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+                data={
+                    "model": settings.ai_image_model,
+                    "prompt": "Keep the simple geometric pattern, and change the background to pale lavender.",
+                    "size": "1024x1024",
+                    "quality": "low",
+                    "output_format": "png",
+                },
+                files=[("image[]", ("diagnostic-reference.png", png, "image/png"))],
+            )
+            if not response.is_success:
+                return {
+                    "ok": False, "stage": "image_edit", "model": settings.ai_image_model,
+                    "http_status": response.status_code, "message": _provider_error(response),
+                    "request_id": response.headers.get("x-request-id", ""),
+                }
+            payload = response.json()
+            items = payload.get("data") or []
+            encoded = items[0].get("b64_json") if items and isinstance(items[0], dict) else None
+            if not encoded:
+                return {
+                    "ok": False, "stage": "image_edit", "model": settings.ai_image_model,
+                    "message": "Provider accepted the edit but returned no base64 image.",
+                    "request_id": response.headers.get("x-request-id", ""),
+                }
+            image_data = base64.b64decode(encoded, validate=True)
+            if not image_data.startswith(b"\x89PNG\r\n\x1a\n"):
+                return {
+                    "ok": False, "stage": "image_edit", "model": settings.ai_image_model,
+                    "message": "Provider returned data that is not a valid PNG image.",
+                    "request_id": response.headers.get("x-request-id", ""),
+                }
+            return {
+                "ok": True, "stage": "complete", "model": settings.ai_image_model,
+                "message": f"Live image-edit request succeeded ({len(image_data)} output bytes).",
+                "output_bytes": len(image_data),
+                "request_id": response.headers.get("x-request-id", ""),
+            }
+    except httpx.TimeoutException:
+        return {"ok": False, "stage": "network", "message": "Image-edit request timed out."}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "stage": "network", "message": f"Image-edit network request failed ({exc.__class__.__name__})."}
+    except (ValueError, TypeError, KeyError):
+        return {"ok": False, "stage": "response", "message": "Image-edit provider returned an unexpected response format."}
