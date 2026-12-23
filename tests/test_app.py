@@ -1640,3 +1640,48 @@ def test_ai_answer_uses_current_gpt6_chat_completion_parameters(monkeypatch):
     assert "temperature" not in captured["json"]
     assert "max_tokens" not in captured["json"]
     assert "fake-gpt6-key" not in str(result)
+
+def test_ai_multimodal_diagnostic_checks_vision_and_current_transcription(monkeypatch):
+    import asyncio
+    import app.ai_diagnostics as diagnostics
+    from app.config import settings
+
+    calls = []
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        headers = {"x-request-id": "ai-media-test"}
+        def __init__(self, payload): self.payload = payload
+        def json(self): return self.payload
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def get(self, url, **kwargs):
+            return FakeResponse({"data": [{"id": "gpt-6-luna"}]})
+        async def post(self, url, **kwargs):
+            calls.append((url, kwargs))
+            if url.endswith("/chat/completions"):
+                return FakeResponse({"choices": [{"message": {"content": "The test image is blue and green."}}]})
+            return FakeResponse({"text": ""})
+
+    monkeypatch.setattr(settings, "ai_api_key", "private-multimodal-key")
+    monkeypatch.setattr(settings, "ai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(settings, "ai_model", "auto")
+    monkeypatch.setattr(settings, "ai_fallback_model", "gpt-6-luna")
+    monkeypatch.setattr(settings, "ai_transcription_model", "gpt-transcribe")
+    monkeypatch.setattr(diagnostics.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(diagnostics.verify_ai_vision_and_transcription_access())
+    assert result["ok"] is True
+    assert result["steps"]["vision"]["ok"] is True
+    assert result["steps"]["transcription"]["ok"] is True
+    assert result["steps"]["vision"]["model"] == "gpt-6-luna"
+    assert result["steps"]["transcription"]["model"] == "gpt-transcribe"
+    assert calls[0][0].endswith("/chat/completions")
+    assert calls[0][1]["json"]["reasoning_effort"] == "none"
+    assert calls[0][1]["json"]["max_completion_tokens"] == 80
+    assert calls[1][0].endswith("/audio/transcriptions")
+    assert calls[1][1]["data"]["model"] == "gpt-transcribe"
+    assert calls[1][1]["files"]["file"][0] == "diagnostic-silence.wav"
+    assert "private-multimodal-key" not in str(result)
