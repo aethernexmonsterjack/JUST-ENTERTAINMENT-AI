@@ -1570,10 +1570,13 @@ def test_meta_data_deletion_callback_rejects_invalid_signature_without_deleting(
         db.add(Contact(user_id=contact_id, display_name="Keep on invalid signature"))
         db.commit()
 
+    valid = _meta_signed_request("valid-meta-app-secret", "some-app-user")
+    encoded_payload = valid.split(".", 1)[1]
+    bad_signature = "A" * 43 + "." + encoded_payload
     with TestClient(app) as meta_client:
         response = meta_client.post(
             "/webhooks/meta/data-deletion",
-            data={"signed_request": "invalid.signature"},
+            data={"signed_request": bad_signature},
         )
         assert response.status_code == 401
 
