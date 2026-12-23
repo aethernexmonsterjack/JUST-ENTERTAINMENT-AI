@@ -188,7 +188,7 @@ async def verify_ai_chat_access() -> dict:
 
 
 
-def _diagnostic_png(width: int = 64, height: int = 64) -> bytes:
+def _diagnostic_png(width: int = 512, height: int = 512) -> bytes:
     def chunk(kind: bytes, payload: bytes) -> bytes:
         crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc)
