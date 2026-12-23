@@ -226,6 +226,11 @@ NATURAL_CHAT_RULES = (
 )
 
 
+def _is_reasoning_chat_model(model_id: str) -> bool:
+    name = (model_id or "").casefold()
+    return name.startswith(("gpt-6", "o1", "o3", "o4"))
+
+
 def _normalized_reply_lines(value: str):
     """Return readable sentence fragments for repeat checks, ignoring punctuation and emoji."""
     fragments = re.split(r"(?<=[.!?。！？])\s+|[\r\n]+", value or "")
@@ -277,7 +282,7 @@ async def _select_model(client, text: str, history=None) -> str:
     complex_request = len(words) > 45 or len(text or "") > 320 or any(
         marker in (text or "").casefold() for marker in complex_markers
     )
-    fallback = (getattr(settings, "ai_fallback_model", "") or "grok-3-mini").strip()
+    fallback = (getattr(settings, "ai_fallback_model", "") or "gpt-6-luna").strip()
     try:
         response = await client.get(
             settings.ai_base_url.rstrip("/") + "/models",
@@ -291,10 +296,21 @@ async def _select_model(client, text: str, history=None) -> str:
         lowered = [(model, model.casefold()) for model in ids]
         if complex_request:
             preferred = [m for m, name in lowered if "mini" not in name and "fast" not in name]
-            preferred.sort(key=lambda name: ("grok-4" not in name.casefold(), "grok" not in name.casefold(), name))
+            preferred.sort(key=lambda name: (
+                "astra" not in name.casefold(),
+                "gpt-6" not in name.casefold(),
+                "grok-4" not in name.casefold(),
+                name,
+            ))
         else:
-            preferred = [m for m, name in lowered if "mini" in name or "fast" in name]
-            preferred.sort(key=lambda name: ("grok" not in name.casefold(), name))
+            preferred = [m for m, name in lowered if any(
+                marker in name for marker in ("mini", "nano", "fast", "luna")
+            )]
+            preferred.sort(key=lambda name: (
+                "gpt-6-luna" not in name.casefold(),
+                "grok" not in name.casefold(),
+                name,
+            ))
         if preferred:
             return preferred[0]
         return ids[0]
@@ -361,15 +377,28 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
             selected_model = await _select_model(client, text, history)
 
             async def generate(request_messages):
+                token_budget = {"short": 180, "normal": 480, "long": 900}[_response_length(text, history)]
+                request_body = {
+                    "model": selected_model,
+                    "messages": request_messages,
+                }
+                if _is_reasoning_chat_model(selected_model):
+                    # Current reasoning models use max_completion_tokens; max_tokens
+                    # is deprecated/rejected by some models, and sampling temperature
+                    # can conflict with reasoning-enabled requests.
+                    request_body.update({
+                        "reasoning_effort": "none",
+                        "max_completion_tokens": token_budget,
+                    })
+                else:
+                    request_body.update({
+                        "temperature": 0.9,
+                        "max_tokens": token_budget,
+                    })
                 response = await client.post(
                     settings.ai_base_url.rstrip("/") + "/chat/completions",
                     headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-                    json={
-                        "model": selected_model,
-                        "messages": request_messages,
-                        "temperature": 0.9,
-                        "max_tokens": {"short": 180, "normal": 480, "long": 900}[_response_length(text, history)],
-                    },
+                    json=request_body,
                 )
                 response.raise_for_status()
                 result = response.json()
