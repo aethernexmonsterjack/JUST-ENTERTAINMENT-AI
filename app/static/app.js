@@ -404,7 +404,7 @@ async function openThread(user){
   activeUser=user;
   $('thread-title').textContent='Conversation · '+user;
   $('message-search').disabled=false;$('message-filter').disabled=false;$('thread-refresh').disabled=false;
-  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-priority','contact-follow-up','contact-snooze-day','contact-unsnooze','contact-bot-enabled','contact-auto-reactions','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact'].forEach(id=>$(id).disabled=false);
+  ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-priority','contact-follow-up','contact-snooze-day','contact-unsnooze','contact-bot-enabled','contact-auto-reactions','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact','delete-contact-data'].forEach(id=>$(id).disabled=false);
   await Promise.all([loadThread(),loadContact()]);
   try{await api('/api/conversations/'+encodeURIComponent(user)+'/read',{method:'POST'});}catch(error){console.warn('Could not mark conversation read',error)}
   await loadThreads();
@@ -985,6 +985,23 @@ $('save-contact').onclick=async()=>{
   try{await api('/api/contacts/'+encodeURIComponent(activeUser),{method:'PUT',body:JSON.stringify(payload)});await loadThreads();alert('Contact settings saved')}
   catch(error){showError(error)}
 };
+$('delete-contact-data').onclick=async()=>{
+  if(!activeUser)return;
+  const user=activeUser;
+  if(!confirm('Permanently delete '+user+' and all locally stored conversation messages and media-analysis records? This does not delete Instagram/Meta copies or exported backups.'))return;
+  const button=$('delete-contact-data');button.disabled=true;button.textContent='Deleting…';
+  try{
+    const result=await api('/api/privacy/contacts/'+encodeURIComponent(user),{method:'DELETE'});
+    activeUser=null;
+    $('thread-title').textContent='Choose a conversation';
+    $('thread').innerHTML='<p class="muted">Local contact data deleted.</p>';
+    ['reply-text','reply-send','attachment-url','attachment-send','voice-record','emoji-toggle','sticker-toggle','sticker-url','sticker-url-send','contact-name','contact-tags','contact-note','contact-priority','contact-follow-up','contact-snooze-day','contact-unsnooze','contact-bot-enabled','contact-auto-reactions','contact-blocked','contact-optout','contact-delay-enabled','contact-delay-min','contact-delay-max','contact-memory','contact-chat-style','save-contact','delete-contact-data'].forEach(id=>$(id).disabled=true);
+    alert('Deleted '+result.messages_deleted+' messages and '+result.media_records_deleted+' media-analysis records.');
+    await loadThreads();
+  }catch(error){showError(error)}
+  finally{button.textContent='Delete local contact data';button.disabled=!activeUser}
+};
+
 $('quick-form').onsubmit=async event=>{
   event.preventDefault();
   try{
