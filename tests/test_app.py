@@ -1685,3 +1685,40 @@ def test_ai_multimodal_diagnostic_checks_vision_and_current_transcription(monkey
     assert calls[1][1]["data"]["model"] == "gpt-transcribe"
     assert calls[1][1]["files"]["file"][0] == "diagnostic-silence.wav"
     assert "private-multimodal-key" not in str(result)
+
+def test_ai_image_edit_diagnostic_validates_reference_and_output(monkeypatch):
+    import asyncio
+    import base64
+    import app.ai_diagnostics as diagnostics
+    from app.config import settings
+
+    output = bytes.fromhex("89504e470d0a1a0a") + b"edited-png-test-data"
+    captured = {}
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        headers = {"x-request-id": "ai-edit-test"}
+        def json(self): return {"data": [{"b64_json": base64.b64encode(output).decode("ascii")}]}
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["data"] = kwargs["data"]
+            captured["files"] = kwargs["files"]
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "ai_api_key", "private-image-edit-key")
+    monkeypatch.setattr(settings, "ai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(settings, "ai_image_model", "gpt-image-2.6-flare")
+    monkeypatch.setattr(diagnostics.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(diagnostics.verify_ai_image_edit_access())
+    assert result["ok"] is True
+    assert result["output_bytes"] == len(output)
+    assert captured["url"].endswith("/images/edits")
+    assert captured["data"]["model"] == "gpt-image-2.6-flare"
+    assert captured["files"][0][0] == "image[]"
+    assert captured["files"][0][1][2] == "image/png"
+    assert "private-image-edit-key" not in str(result)
