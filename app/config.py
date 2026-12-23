@@ -120,7 +120,18 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
+def apply_openai_media_key_fallback(config: Settings) -> None:
+    """Reuse the OpenAI chat credential for OpenAI-only media routes when no dedicated key is set."""
+    if config.ai_api_key.strip() or not config.openai_api_key.strip():
+        return
+
+    config.ai_api_key = config.openai_api_key
+    if config.ai_base_url.rstrip("/") == "https://api.openai.com/v1":
+        config.ai_base_url = config.openai_base_url
+
+
 settings = Settings()
+apply_openai_media_key_fallback(settings)
 
 if settings.database_url.startswith("sqlite:///"):
     path = settings.database_url.replace("sqlite:///", "", 1)
