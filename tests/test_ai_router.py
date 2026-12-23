@@ -6,6 +6,7 @@ import pytest
 from app.config import settings
 from app.ai_router import (
     chat_completion_with_fallback,
+    SPECS,
     get_configured_providers,
     get_provider_overview,
     reset_router_state_for_tests,
@@ -143,3 +144,10 @@ def test_custom_provider_requires_https_and_reads_key_by_env_name(monkeypatch):
         raising=False,
     )
     assert get_configured_providers() == []
+
+
+def test_provider_specs_use_openai_compatible_bases():
+    specs = {provider.id: provider for provider in SPECS}
+    assert specs["mistral"].base == "https://api.mistral.ai/openai/v1"
+    assert specs["perplexity"].base == "https://api.perplexity.ai/orchestrator/v1"
+    assert specs["novita"].base == "https://api.novita.ai/openai"
