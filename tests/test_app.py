@@ -1433,6 +1433,28 @@ def test_safepay_webhook_rejects_invalid_signatures_and_ignores_one_time_payment
         assert item.status == "pending"
 
 
+def test_safepay_webhook_rejects_new_events_when_durable_queue_is_full(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import uuid
+    import app.main as main_module
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "safepay_webhook_secret", "queue-capacity-secret")
+    monkeypatch.setattr(main_module, "SAFEPAY_WEBHOOK_MAX_PENDING", 0)
+    event = {
+        "token": "evt_queue_full_" + uuid.uuid4().hex,
+        "type": "subscription.created",
+        "data": {"reference": "sub_queue_full"},
+    }
+    raw = json.dumps(event, separators=(",", ":")).encode()
+    signature = hmac.new(b"queue-capacity-secret", raw, hashlib.sha256).hexdigest()
+    response = client.post("/webhooks/safepay", content=raw, headers={"X-SFPY-SIGNATURE": signature})
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "30"
+
+
 def test_safepay_webhook_queue_retries_after_transient_processing_failure():
     import json
     from datetime import timedelta

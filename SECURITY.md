@@ -23,3 +23,7 @@
 ## Publishing worker safety
 - Scheduled posts use atomic claims, a one-hour lease, bounded retry/backoff and stale-lease detection.
 - Expired in-progress jobs are placed in failed/manual-review state, not automatically republished, to reduce duplicate-post risk after uncertain Meta responses. Owner retry should only be used after checking the Instagram account.
+
+## Safepay webhook operations
+- Safepay webhook bodies are streamed with a 1 MB limit and pending/processing work is capped at 5,000 records. At capacity the endpoint returns HTTP 503 with `Retry-After`.
+- Processed payload bodies are erased after applying the subscription update; compact idempotency markers and failed-event payloads follow 90-day and 180-day retention windows respectively.

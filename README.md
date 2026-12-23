@@ -270,3 +270,7 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - The signed webhook endpoint persists verified events before returning HTTP 200. A database-backed worker claims pending records with atomic five-minute leases and picks them up after application restarts.
 - Transient processing errors retry up to eight times with exponential backoff. Exhausted events remain failed and can be requeued by the owner through the existing billing webhook retry endpoint.
 - Successfully processed payload bodies are cleared. The queue does not activate a recurring subscription from a standalone one-time payment event; only a verified subscription lifecycle event matched to a local subscription can change its state.
+
+## Safepay webhook queue limits and retention
+- The signed endpoint streams up to 1 MB of request data and caps pending/processing events at 5,000. When full it returns HTTP 503 with `Retry-After: 30`, so the provider can retry instead of silently dropping the event.
+- Processed event payloads are erased after applying the subscription update. Compact processed idempotency records are retained for 90 days; failed payloads are retained for owner retry for up to 180 days.

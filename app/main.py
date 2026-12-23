@@ -2236,6 +2236,9 @@ async def safepay_auth_token() -> str:
 SAFEPAY_WEBHOOK_MAX_ATTEMPTS = 8
 SAFEPAY_WEBHOOK_BATCH_SIZE = 20
 SAFEPAY_WEBHOOK_LEASE_SECONDS = 300
+SAFEPAY_WEBHOOK_MAX_PENDING = 5000
+SAFEPAY_WEBHOOK_PROCESSED_RETENTION_DAYS = 90
+SAFEPAY_WEBHOOK_FAILED_RETENTION_DAYS = 180
 
 
 def process_safepay_webhook_event(event_id: str):
@@ -2390,6 +2393,26 @@ async def process_safepay_queue_once(limit: int = SAFEPAY_WEBHOOK_BATCH_SIZE) ->
         ).all()
     for event_id in event_ids:
         await asyncio.to_thread(process_safepay_webhook_event, event_id)
+
+    # Keep compact processed markers long enough for provider redeliveries, while
+    # bounding storage for old completed and abandoned failure records.
+    retention_now = utc_naive_now()
+    with Session(engine) as db:
+        db.execute(delete(SafepayWebhookEvent).where(
+            or_(
+                and_(
+                    SafepayWebhookEvent.status == "processed",
+                    SafepayWebhookEvent.processed_at
+                    < retention_now - timedelta(days=SAFEPAY_WEBHOOK_PROCESSED_RETENTION_DAYS),
+                ),
+                and_(
+                    SafepayWebhookEvent.status == "failed",
+                    SafepayWebhookEvent.received_at
+                    < retention_now - timedelta(days=SAFEPAY_WEBHOOK_FAILED_RETENTION_DAYS),
+                ),
+            )
+        ))
+        db.commit()
     return len(event_ids)
 
 
@@ -2586,6 +2609,18 @@ async def safepay_webhook(req: Request, db: Session = Depends(get_db)):
             existing.last_error = ""
             db.commit()
         return {"status": "duplicate_acknowledged"}
+
+    pending_count = int(db.scalar(
+        select(func.count(SafepayWebhookEvent.event_id)).where(
+            SafepayWebhookEvent.status.in_(("pending", "processing"))
+        )
+    ) or 0)
+    if pending_count >= SAFEPAY_WEBHOOK_MAX_PENDING:
+        raise HTTPException(
+            status_code=503,
+            detail="Safepay webhook queue is at capacity; provider should retry this event.",
+            headers={"Retry-After": "30"},
+        )
 
     db.add(SafepayWebhookEvent(
         event_id=event_id,
