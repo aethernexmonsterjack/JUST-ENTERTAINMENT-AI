@@ -53,6 +53,36 @@ def test_admin_api_requires_login():
     response = client.get("/api/dashboard")
     assert response.status_code == 401
 
+def test_instagram_webhook_validates_signature_and_queues_processing(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import app.main as main_module
+    from app.config import settings
+
+    secret = "instagram-webhook-test-secret"
+    events = [{"messaging": [{"sender": {"id": "webhook-user"}, "message": {"mid": "m-test", "text": "hello"}}]}]
+    captured = {}
+
+    async def fake_processor(entries):
+        captured["entries"] = entries
+
+    monkeypatch.setattr(settings, "meta_app_secret", secret)
+    monkeypatch.setattr(main_module, "process_instagram_events", fake_processor)
+    raw = json.dumps({"object": "instagram", "entry": events}, separators=(",", ":")).encode()
+    signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+
+    invalid = client.post("/webhooks/instagram", content=raw, headers={"X-Hub-Signature-256": "sha256=" + "0" * 64})
+    assert invalid.status_code == 403
+
+    accepted = client.post("/webhooks/instagram", content=raw, headers={
+        "Content-Type": "application/json",
+        "X-Hub-Signature-256": signature,
+    })
+    assert accepted.status_code == 200
+    assert accepted.json() == {"status": "accepted", "queued_events": 1}
+    assert captured["entries"] == events
+
 
 def test_media_host_allowlist():
     assert safe_media_url("https://scontent.xx.fbcdn.net/media.jpg")

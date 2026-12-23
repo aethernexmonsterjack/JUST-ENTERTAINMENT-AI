@@ -2706,9 +2706,118 @@ async def process_attachment(db: Session, user_id: str, attachment: dict):
     return kind.upper() + " analysis: " + analysis
 
 
+async def process_instagram_events(entries: list):
+    """Process verified Instagram webhook entries after promptly acknowledging Meta."""
+    with Session(engine) as db:
+        try:
+        for entry in entries:
+            for event in entry.get("messaging", []):
+                sender = (event.get("sender") or {}).get("id")
+                message = event.get("message") or {}
+                reaction_event = event.get("reaction") or {}
+                if sender and reaction_event.get("mid"):
+                    mid = str(reaction_event["mid"])
+                    stored = db.scalar(select(Message).where(Message.external_id == mid, Message.user_id == sender))
+                    if stored:
+                        stored.reaction = str(reaction_event.get("emoji") or "") if reaction_event.get("action") == "react" else ""
+                        db.commit()
+                    continue
+                if not sender or message.get("is_echo"):
+                    continue
+                event_id = message.get("mid")
+                if not event_id:
+                    serialized = json.dumps(event, sort_keys=True, separators=(",", ":"))
+                    event_id = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+                if db.get(ProcessedWebhookEvent, event_id):
+                    continue
+
+                text = (message.get("text") or "").strip()
+                descriptions = []
+                attachments = list(message.get("attachments") or [])
+                story_ref = (message.get("reply_to") or {}).get("story") or message.get("story") or {}
+                if story_ref.get("url") and not attachments:
+                    attachments.append({"type": "story_mention", "payload": {"url": story_ref["url"]}})
+
+                for attachment in attachments[:5]:
+                    try:
+                        descriptions.append(await process_attachment(db, sender, attachment))
+                    except Exception as exc:
+                        logger.warning("Attachment processing failed: %s", exc.__class__.__name__)
+                        descriptions.append(str(attachment.get("type", "file")) + " received; automatic analysis was unavailable.")
+
+                if not text and not descriptions:
+                    db.add(ProcessedWebhookEvent(event_id=event_id))
+                    db.commit()
+                    continue
+
+                contact = get_or_create_contact(db, sender)
+                normalized = text.casefold().strip()
+                if normalized in ("stop", "unsubscribe", "cancel", "opt out", "opt-out"):
+                    contact.opted_out = True
+                elif normalized in ("start", "unstop", "subscribe"):
+                    contact.opted_out = False
+
+                incoming = text or "User sent media."
+                if descriptions:
+                    incoming += "\n" + "\n".join(descriptions)
+                db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
+                db.add(ProcessedWebhookEvent(event_id=event_id))
+                db.commit()
+
+                auto_reaction = choose_message_reaction(text)
+                reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out and contact.bot_enabled and contact.auto_reactions_enabled)
+                if reaction_automation_enabled and auto_reaction and message.get("mid"):
+                    try:
+                        if await send_reaction(sender, str(message["mid"]), auto_reaction):
+                            saved_message = db.scalar(select(Message).where(Message.external_id == str(message["mid"]), Message.user_id == sender))
+                            if saved_message:
+                                saved_message.reaction = auto_reaction
+                                db.commit()
+                    except Exception as exc:
+                        logger.info("Optional auto-reaction skipped: %s", exc.__class__.__name__)
+
+                auto_enabled = (
+                    setting(db, "bot_enabled", "true") == "true"
+                    and setting(db, "human_takeover", "false") != "true"
+                    and not contact.blocked
+                    and not contact.opted_out
+                    and contact.bot_enabled
+                )
+                if not auto_enabled:
+                    continue
+
+                await send_typing_action(sender, "typing_on")
+                try:
+                    output = await make_reply(db, sender, incoming)
+                    # Delays are opt-in per contact; everyone else keeps the normal fast path.
+                    if contact.delay_enabled:
+                        low = max(0, min(120, int(contact.delay_min_seconds or 0)))
+                        high = max(low, min(120, int(contact.delay_max_seconds or low)))
+                        if high > 0:
+                            await asyncio.sleep(random.uniform(low, high))
+                finally:
+                    await send_typing_action(sender, "typing_off")
+                delivered = await send_text(sender, output)
+                db.add(
+                    Message(
+                        user_id=sender,
+                        direction="out",
+                        text=output,
+                        handed_off=not delivered,
+                    )
+                )
+                db.commit()
+
+        except Exception:
+            db.rollback()
+            logger.exception("Instagram webhook background processing failed")
+
+
 @app.post("/webhooks/instagram")
-async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
+async def instagram_webhook(req: Request, background_tasks: BackgroundTasks):
     raw = await req.body()
+    if len(raw) > 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Instagram webhook payload is too large.")
     if not settings.meta_app_secret:
         raise HTTPException(status_code=503, detail="META_APP_SECRET is not configured")
     expected = "sha256=" + hmac.new(
@@ -2721,103 +2830,14 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
         body = json.loads(raw)
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Invalid webhook JSON")
+    if not isinstance(body, dict) or not isinstance(body.get("entry", []), list):
+        raise HTTPException(status_code=400, detail="Invalid Instagram webhook payload.")
 
-    for entry in body.get("entry", []):
-        for event in entry.get("messaging", []):
-            sender = (event.get("sender") or {}).get("id")
-            message = event.get("message") or {}
-            reaction_event = event.get("reaction") or {}
-            if sender and reaction_event.get("mid"):
-                mid = str(reaction_event["mid"])
-                stored = db.scalar(select(Message).where(Message.external_id == mid, Message.user_id == sender))
-                if stored:
-                    stored.reaction = str(reaction_event.get("emoji") or "") if reaction_event.get("action") == "react" else ""
-                    db.commit()
-                continue
-            if not sender or message.get("is_echo"):
-                continue
-            event_id = message.get("mid")
-            if not event_id:
-                serialized = json.dumps(event, sort_keys=True, separators=(",", ":"))
-                event_id = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-            if db.get(ProcessedWebhookEvent, event_id):
-                continue
-
-            text = (message.get("text") or "").strip()
-            descriptions = []
-            attachments = list(message.get("attachments") or [])
-            story_ref = (message.get("reply_to") or {}).get("story") or message.get("story") or {}
-            if story_ref.get("url") and not attachments:
-                attachments.append({"type": "story_mention", "payload": {"url": story_ref["url"]}})
-
-            for attachment in attachments[:5]:
-                try:
-                    descriptions.append(await process_attachment(db, sender, attachment))
-                except Exception as exc:
-                    logger.warning("Attachment processing failed: %s", exc.__class__.__name__)
-                    descriptions.append(str(attachment.get("type", "file")) + " received; automatic analysis was unavailable.")
-
-            if not text and not descriptions:
-                db.add(ProcessedWebhookEvent(event_id=event_id))
-                db.commit()
-                continue
-
-            contact = get_or_create_contact(db, sender)
-            normalized = text.casefold().strip()
-            if normalized in ("stop", "unsubscribe", "cancel", "opt out", "opt-out"):
-                contact.opted_out = True
-            elif normalized in ("start", "unstop", "subscribe"):
-                contact.opted_out = False
-
-            incoming = text or "User sent media."
-            if descriptions:
-                incoming += "\n" + "\n".join(descriptions)
-            db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
-            db.add(ProcessedWebhookEvent(event_id=event_id))
-            db.commit()
-
-            auto_reaction = choose_message_reaction(text)
-            reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out and contact.bot_enabled and contact.auto_reactions_enabled)
-            if reaction_automation_enabled and auto_reaction and message.get("mid"):
-                try:
-                    if await send_reaction(sender, str(message["mid"]), auto_reaction):
-                        saved_message = db.scalar(select(Message).where(Message.external_id == str(message["mid"]), Message.user_id == sender))
-                        if saved_message:
-                            saved_message.reaction = auto_reaction
-                            db.commit()
-                except Exception as exc:
-                    logger.info("Optional auto-reaction skipped: %s", exc.__class__.__name__)
-
-            auto_enabled = (
-                setting(db, "bot_enabled", "true") == "true"
-                and setting(db, "human_takeover", "false") != "true"
-                and not contact.blocked
-                and not contact.opted_out
-                and contact.bot_enabled
-            )
-            if not auto_enabled:
-                continue
-
-            await send_typing_action(sender, "typing_on")
-            try:
-                output = await make_reply(db, sender, incoming)
-                # Delays are opt-in per contact; everyone else keeps the normal fast path.
-                if contact.delay_enabled:
-                    low = max(0, min(120, int(contact.delay_min_seconds or 0)))
-                    high = max(low, min(120, int(contact.delay_max_seconds or low)))
-                    if high > 0:
-                        await asyncio.sleep(random.uniform(low, high))
-            finally:
-                await send_typing_action(sender, "typing_off")
-            delivered = await send_text(sender, output)
-            db.add(
-                Message(
-                    user_id=sender,
-                    direction="out",
-                    text=output,
-                    handed_off=not delivered,
-                )
-            )
-            db.commit()
-
-    return {"status": "ok"}
+    entries = body.get("entry", [])
+    background_tasks.add_task(process_instagram_events, entries)
+    queued = sum(
+        len(entry.get("messaging") or [])
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("messaging", []), list)
+    )
+    return {"status": "accepted", "queued_events": queued}

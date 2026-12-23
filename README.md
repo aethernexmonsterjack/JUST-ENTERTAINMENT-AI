@@ -244,3 +244,8 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - `/health` reports process liveness only. `/ready` also checks the database and the Meta values needed for Instagram operations; a service can be alive but not yet integration-ready.
 - Admin, login and API responses send `Cache-Control: no-store`; baseline browser security headers are applied to responses, and cross-origin login POSTs are rejected.
 - Login throttling is local to one process. When running multiple instances, add shared edge/reverse-proxy rate limiting as described in [SECURITY.md](SECURITY.md).
+
+## Instagram webhook acknowledgement
+- Instagram webhook signatures are verified before the request is accepted. The endpoint rejects payloads larger than 1 MB and malformed event envelopes.
+- Verified event entries are handed to a FastAPI background task so media downloads, AI analysis and replies do not delay the HTTP acknowledgement to Meta.
+- Processing continues to use the persisted `ProcessedWebhookEvent` IDs to suppress redelivered messages. Background tasks run in the web process and are not a durable external queue; use a persistent queue/worker service for deployments that require guaranteed recovery after a process crash.
