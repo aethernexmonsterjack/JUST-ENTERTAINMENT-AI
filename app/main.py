@@ -27,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import answer
+from app.ai_diagnostics import verify_ai_chat_access, verify_ai_image_generation_access
 from app.config import settings
 from app.db import Base, engine, get_db
 from app.entertainment import reply as fun_reply
@@ -34,6 +35,7 @@ from app.instagram import send_attachment, send_reaction, send_text, send_typing
 from app.media import cleanup_voice_uploads, download_media, inspect_image, inspect_video, normalize_voice_audio, safe_media_url, transcribe_audio, voice_extension_for_mime
 from app.meta_api import (
     MetaAPIError,
+    operational_meta_token,
     get_account_insights,
     get_media_insights,
     get_publishing_quota,
@@ -45,6 +47,7 @@ from app.meta_api import (
     reply_to_comment,
 )
 from app.scheduler import scheduler_loop
+from app.meta_diagnostics import diagnose_meta_configuration
 from app.models import (
     AdminUser,
     BillingSubscription,
@@ -279,8 +282,12 @@ def config_issues():
             issues.append("Set ADMIN_PASSWORD to a unique password of at least 12 characters.")
         if not settings.meta_app_secret:
             issues.append("Set META_APP_SECRET before accepting Instagram webhooks.")
-        if not settings.meta_access_token:
-            issues.append("Set META_ACCESS_TOKEN before enabling Instagram messaging.")
+        if not operational_meta_token():
+            issues.append("Set META_PAGE_ACCESS_TOKEN (recommended) before enabling Instagram messaging.")
+        if not settings.meta_app_id:
+            issues.append("Set META_APP_ID so the token's owning Meta app can be verified.")
+        if not settings.meta_page_id:
+            issues.append("Set META_PAGE_ID so the linked Instagram Page and webhook subscription can be checked.")
         if not settings.instagram_account_id:
             issues.append("Set INSTAGRAM_ACCOUNT_ID for the professional Instagram account.")
         if not settings.meta_verify_token or settings.meta_verify_token == "change-this-token":
@@ -718,7 +725,12 @@ def setup_checklist(req: Request):
         "items": [
             {"key": "meta_token", "label": "Instagram / Meta access token", "configured": bool(settings.meta_access_token)},
             {"key": "account_id", "label": "Instagram professional account ID", "configured": bool(settings.instagram_account_id)},
-            {"key": "app_secret", "label": "Meta app secret for webhook signatures", "configured": bool(settings.meta_app_secret)},
+            {"key": "app_id", "label": "Meta App ID (token verification)", "configured": bool(settings.meta_app_id)},
+            {"key": "app_secret", "label": "Meta app secret for webhook signatures and token verification", "configured": bool(settings.meta_app_secret)},
+            {"key": "user_token", "label": "Meta user token for Page discovery (optional but recommended)", "configured": bool(settings.meta_user_access_token)},
+            {"key": "page_id", "label": "Linked Facebook Page ID", "configured": bool(settings.meta_page_id)},
+            {"key": "page_token", "label": "Instagram-linked Facebook Page access token", "configured": bool(settings.meta_page_access_token)},
+            {"key": "operation_token", "label": "Operational Meta API token available", "configured": bool(operational_meta_token())},
             {"key": "verify_token", "label": "Private webhook verify token", "configured": bool(settings.meta_verify_token and settings.meta_verify_token != "change-this-token")},
             {"key": "ai_key", "label": "AI provider API key", "configured": bool(settings.ai_api_key)},
             {"key": "api_host", "label": "Meta Graph API host (" + settings.meta_api_host + ")", "configured": settings.meta_api_host in {"graph.facebook.com", "graph.instagram.com"}},
@@ -734,6 +746,27 @@ def setup_checklist(req: Request):
         "api_host": settings.meta_api_host,
         "permissions_note": "Facebook Login integration: instagram_basic, instagram_manage_messages, pages_manage_metadata, pages_read_engagement; add instagram_content_publish for publishing, instagram_manage_comments for comments and instagram_manage_insights for insights. Permissions and access level must be approved by Meta. This app cannot grant permissions itself.",
     }
+
+
+@app.post("/api/diagnostics/meta/check")
+async def check_meta_integration(req: Request):
+    admin(req, "manage")
+    protect_browser(req)
+    return await diagnose_meta_configuration()
+
+
+@app.post("/api/diagnostics/ai/check")
+async def check_ai_provider(req: Request):
+    admin(req, "manage")
+    protect_browser(req)
+    return await verify_ai_chat_access()
+
+
+@app.post("/api/diagnostics/ai/image-check")
+async def check_ai_image_provider(req: Request):
+    admin(req, "manage")
+    protect_browser(req)
+    return await verify_ai_image_generation_access()
 
 
 @app.post("/api/control")
