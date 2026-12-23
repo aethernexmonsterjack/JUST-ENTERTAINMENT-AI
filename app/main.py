@@ -86,6 +86,12 @@ async def media_cleanup_loop():
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    security_issues = production_security_issues()
+    if security_issues:
+        # /health is a liveness probe, not a substitute for refusing unsafe production
+        # credentials. Do not start a public admin service with forgeable sessions or
+        # a guessable bootstrap owner password.
+        raise RuntimeError("Unsafe production configuration: " + " ".join(security_issues))
     scheduler_task = asyncio.create_task(scheduler_loop())
     cleanup_task = asyncio.create_task(media_cleanup_loop())
     application.state.post_scheduler_task = scheduler_task
@@ -103,6 +109,25 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, version="2.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def apply_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
+    response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    path = request.url.path
+    if path == "/admin" or path == "/login" or path.startswith("/api/") or path == "/deletion-status":
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    if request.url.scheme == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     columns = {column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('messages')}
@@ -279,6 +304,23 @@ class ScheduledPostPayload(BaseModel):
     scheduled_for: datetime
 
 
+def production_security_issues():
+    """Return only security-critical startup blockers for a public production service."""
+    if settings.environment.strip().lower() != "production":
+        return []
+    issues = []
+    if len((settings.secret_key or "").strip()) < 32 or settings.secret_key in (
+        "change-me", "replace-with-long-random-secret"
+    ):
+        issues.append("SECRET_KEY must be a private random value of at least 32 characters.")
+    password = settings.admin_password or ""
+    if password == "change-this-password" or len(password) < 12:
+        issues.append("ADMIN_PASSWORD must be a private password of at least 12 characters.")
+    if not (settings.admin_username or "").strip():
+        issues.append("ADMIN_USERNAME must not be empty.")
+    return issues
+
+
 def config_issues():
     issues = []
     if settings.environment.lower() == "production":
@@ -391,7 +433,26 @@ def login_limited(req: Request):
     now = time.monotonic()
     ip = req.client.host if req.client else "unknown"
     recent = [stamp for stamp in _login_attempts.get(ip, []) if now - stamp < LOGIN_WINDOW_SECONDS]
-    _login_attempts[ip] = recent
+    if recent:
+        _login_attempts[ip] = recent
+    else:
+        _login_attempts.pop(ip, None)
+
+    # Bound the in-process fallback limiter so random source addresses cannot grow
+    # this dictionary indefinitely. Multi-instance deployments should additionally
+    # enforce edge/shared rate limiting at the reverse proxy or gateway.
+    if len(_login_attempts) > 10000:
+        for address, stamps in list(_login_attempts.items()):
+            fresh = [stamp for stamp in stamps if now - stamp < LOGIN_WINDOW_SECONDS]
+            if fresh:
+                _login_attempts[address] = fresh
+            else:
+                _login_attempts.pop(address, None)
+        overflow = len(_login_attempts) - 10000
+        if overflow > 0:
+            oldest = sorted(_login_attempts, key=lambda address: _login_attempts[address][-1])[:overflow]
+            for address in oldest:
+                _login_attempts.pop(address, None)
     return len(recent) >= LOGIN_MAX_ATTEMPTS
 
 
@@ -742,6 +803,7 @@ def login_page():
 
 @app.post("/login")
 def login(req: Request, username: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
+    protect_browser(req)
     if login_limited(req):
         raise HTTPException(status_code=429, detail="Too many login attempts. Try again in five minutes.")
     clean_username = username.strip()

@@ -238,3 +238,9 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - The default OpenAI-compatible chat fallback is `gpt-6-luna`; automatic selection prefers it for short everyday messages and a stronger reasoning model for complex prompts when available from the configured provider.
 - GPT-6 / o-series Chat Completions use `reasoning_effort` and `max_completion_tokens`; this app avoids deprecated `max_tokens` and unsupported sampling-temperature combinations for those model families. Other providers/models keep the conventional `temperature` + `max_tokens` request.
 - The AI diagnostics test uses the same model-family-aware parameters as the live bot. The model appearing in `GET /models` is not considered enough: the actual Chat Completions request must succeed.
+
+## Production startup and browser security
+- Production startup now refuses to run with the default/example credentials, a `SECRET_KEY` shorter than 32 characters, an empty owner username, or an `ADMIN_PASSWORD` shorter than 12 characters. Set both secrets in the host's secret manager before deploying.
+- `/health` reports process liveness only. `/ready` also checks the database and the Meta values needed for Instagram operations; a service can be alive but not yet integration-ready.
+- Admin, login and API responses send `Cache-Control: no-store`; baseline browser security headers are applied to responses, and cross-origin login POSTs are rejected.
+- Login throttling is local to one process. When running multiple instances, add shared edge/reverse-proxy rate limiting as described in [SECURITY.md](SECURITY.md).

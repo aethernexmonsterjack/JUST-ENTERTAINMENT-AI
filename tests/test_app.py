@@ -14,6 +14,41 @@ def test_health_is_public_and_minimal():
     assert response.json() == {"status": "ok"}
 
 
+def test_security_headers_and_private_response_caching():
+    response = client.get("/health")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    private = client.get("/api/dashboard")
+    assert private.headers["cache-control"].startswith("no-store")
+
+
+def test_production_security_config_rejects_example_credentials(monkeypatch):
+    from app.config import settings
+    from app.main import production_security_issues
+
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "secret_key", "change-me")
+    monkeypatch.setattr(settings, "admin_password", "change-this-password")
+    issues = production_security_issues()
+    assert any("SECRET_KEY" in issue for issue in issues)
+    assert any("ADMIN_PASSWORD" in issue for issue in issues)
+
+    monkeypatch.setattr(settings, "secret_key", "s" * 48)
+    monkeypatch.setattr(settings, "admin_password", "private-strong-password")
+    assert production_security_issues() == []
+
+
+def test_login_rejects_cross_origin_post():
+    response = client.post(
+        "/login",
+        data={"username": "admin", "password": "irrelevant"},
+        headers={"Origin": "https://attacker.example"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403
+
+
 def test_admin_api_requires_login():
     response = client.get("/api/dashboard")
     assert response.status_code == 401
