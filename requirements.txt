@@ -5,4 +5,4 @@ pydantic-settings>=2.16.4,<3
 httpx>=0.27,<1
 python-multipart>=0.0.37
 itsdangerous>=2.2,<3
-pytest>=8,<9
+pytest>=9.2.0,<10
