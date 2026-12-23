@@ -50,16 +50,22 @@ def is_public_https_url(value: str) -> bool:
         return False
 
 
+def operational_meta_token() -> str:
+    """Prefer the linked Facebook Page token; keep META_ACCESS_TOKEN as legacy fallback."""
+    return (settings.meta_page_access_token or settings.meta_access_token or "").strip()
+
+
 async def graph_request(method: str, path: str, *, params=None, data=None):
-    if not settings.meta_access_token:
-        raise MetaAPIError("META_ACCESS_TOKEN is not configured")
+    token = operational_meta_token()
+    if not token:
+        raise MetaAPIError("META_PAGE_ACCESS_TOKEN (or legacy META_ACCESS_TOKEN) is not configured")
     url = graph_base() + "/" + path.lstrip("/")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10)) as client:
             response = await client.request(
                 method,
                 url,
-                headers={"Authorization": f"Bearer {settings.meta_access_token}"},
+                headers={"Authorization": f"Bearer {token}"},
                 params=params,
                 data=data if data is not None else None,
             )
