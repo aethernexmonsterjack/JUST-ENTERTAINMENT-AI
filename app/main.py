@@ -165,6 +165,10 @@ class AdminPasswordChangePayload(BaseModel):
     new_password: str = Field(min_length=12, max_length=128)
 
 
+class BillableDiagnosticPayload(BaseModel):
+    confirm_cost: bool = False
+
+
 class SafepayCheckoutPayload(BaseModel):
     email: str = Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -961,23 +965,35 @@ async def check_ai_provider(req: Request):
 
 
 @app.post("/api/diagnostics/ai/image-check")
-async def check_ai_image_provider(req: Request):
+async def check_ai_image_provider(
+    req: Request, payload: BillableDiagnosticPayload | None = None
+):
     admin(req, "manage")
     protect_browser(req)
+    if not payload or not payload.confirm_cost:
+        raise HTTPException(status_code=400, detail="Explicit cost confirmation is required for image-generation diagnostics.")
     return await verify_ai_image_generation_access()
 
 
 @app.post("/api/diagnostics/ai/media-check")
-async def check_ai_media_provider(req: Request):
+async def check_ai_media_provider(
+    req: Request, payload: BillableDiagnosticPayload | None = None
+):
     admin(req, "manage")
     protect_browser(req)
+    if not payload or not payload.confirm_cost:
+        raise HTTPException(status_code=400, detail="Explicit cost confirmation is required for vision and transcription diagnostics.")
     return await verify_ai_vision_and_transcription_access()
 
 
 @app.post("/api/diagnostics/ai/image-edit-check")
-async def check_ai_image_edit_provider(req: Request):
+async def check_ai_image_edit_provider(
+    req: Request, payload: BillableDiagnosticPayload | None = None
+):
     admin(req, "manage")
     protect_browser(req)
+    if not payload or not payload.confirm_cost:
+        raise HTTPException(status_code=400, detail="Explicit cost confirmation is required for image-edit diagnostics.")
     return await verify_ai_image_edit_access()
 
 
