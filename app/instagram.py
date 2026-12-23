@@ -50,10 +50,9 @@ async def send_attachment(recipient: str, media_type: str, media_url: str) -> bo
         return False
     if not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id:
         return False
-    url = (
-        f"https://{settings.meta_api_host}/{settings.meta_graph_version}/"
-        f"{settings.instagram_account_id}/messages"
-    )
+    url = _messages_url()
+    if not url:
+        return False
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=8)) as client:
             response = await client.post(
@@ -106,7 +105,9 @@ async def send_typing_action(recipient: str, action: str = "typing_on") -> bool:
     """Best-effort Instagram typing indicator sender."""
     if action not in {"typing_on", "typing_off"} or not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id:
         return False
-    url = f"https://{settings.meta_api_host}/{settings.meta_graph_version}/{settings.instagram_account_id}/messages"
+    url = _messages_url()
+    if not url:
+        return False
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10, connect=5)) as client:
             response = await client.post(url, headers={"Authorization": f"Bearer {settings.meta_page_access_token or settings.meta_access_token}"}, json={"recipient": {"id": recipient}, "sender_action": action})
