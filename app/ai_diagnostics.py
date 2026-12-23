@@ -14,6 +14,7 @@ import httpx
 
 from app.ai import build_chat_completion_payload, select_chat_model
 from app.config import settings
+from app.ai_router import chat_completion_with_fallback, get_provider_overview
 
 
 def _is_reasoning_chat_model(model_id: str) -> bool:
@@ -83,108 +84,50 @@ def _select_diagnostic_model(model_ids: list[str]) -> str:
 
 
 async def verify_ai_chat_access() -> dict:
-    if not settings.ai_api_key:
+    """Exercise the first healthy configured chat provider without revealing credentials."""
+    providers = get_provider_overview()
+    configured = [item for item in providers if item.get("configured")]
+    if not configured:
         return {
             "ok": False,
             "stage": "configuration",
-            "message": "AI_API_KEY is empty. Add it to your hosting secret manager; do not paste it into chat.",
+            "message": "No text-chat provider key is configured. Add one or more provider API keys in Railway Variables.",
+            "providers": providers,
         }
+    messages = [
+        {"role": "system", "content": "This is a connectivity test. Reply with exactly: READY"},
+        {"role": "user", "content": "Connection check."},
+    ]
     try:
-        base = _base_url()
-    except ValueError as exc:
-        return {"ok": False, "stage": "configuration", "message": str(exc)}
-
-    headers = {"Authorization": f"Bearer {settings.ai_api_key}"}
-    timeout = httpx.Timeout(35, connect=10)
-    models_status = None
-    model_ids: list[str] = []
-    model_list_note = ""
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            try:
-                models_response = await client.get(base + "/models", headers=headers)
-                models_status = models_response.status_code
-                if models_response.is_success:
-                    payload = models_response.json()
-                    model_ids = [
-                        str(item.get("id")) for item in payload.get("data", [])
-                        if isinstance(item, dict) and item.get("id")
-                    ][:100]
-                else:
-                    model_list_note = _provider_error(models_response)
-            except (httpx.HTTPError, ValueError, TypeError):
-                model_list_note = "The model-list endpoint was unavailable; the chat test will still be attempted."
-
-            selected_model = _select_diagnostic_model(model_ids)
-            if not selected_model:
-                return {
-                    "ok": False,
-                    "stage": "model_selection",
-                    "message": "No chat model could be selected. Set AI_MODEL to a model ID enabled for this API project.",
-                    "models_endpoint_status": models_status,
-                    "available_models": model_ids[:25],
-                    "model_list_note": model_list_note,
-                }
-
-            test_body = {
-                "model": selected_model,
-                "messages": [
-                    {"role": "system", "content": "This is a connectivity test. Reply with exactly: READY"},
-                    {"role": "user", "content": "Connection check."},
-                ],
-            }
-            if _is_reasoning_chat_model(selected_model):
-                test_body.update({"reasoning_effort": "none", "max_completion_tokens": 12})
-            else:
-                test_body.update({"max_tokens": 12, "temperature": 0})
-            response = await client.post(
-                base + "/chat/completions",
-                headers=headers,
-                json=test_body,
+        async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=8)) as client:
+            result = await chat_completion_with_fallback(
+                client, messages, "Connection check.", max_tokens=12, temperature=0,
             )
-            if not response.is_success:
-                return {
-                    "ok": False,
-                    "stage": "chat_completion",
-                    "model": selected_model,
-                    "message": _provider_error(response),
-                    "http_status": response.status_code,
-                    "request_id": response.headers.get("x-request-id", ""),
-                    "models_endpoint_status": models_status,
-                    "available_models": model_ids[:25],
-                    "model_list_note": model_list_note,
-                }
-            payload = response.json()
-            choices = payload.get("choices") or []
-            if not choices:
-                return {
-                    "ok": False,
-                    "stage": "chat_completion",
-                    "model": selected_model,
-                    "message": "The provider accepted the request but returned no chat choices.",
-                    "request_id": response.headers.get("x-request-id", ""),
-                }
-            usage = payload.get("usage") or {}
+        if not result:
             return {
-                "ok": True,
-                "stage": "complete",
-                "provider_host": urlsplit(base).hostname,
-                "model": selected_model,
-                "message": "Live chat-completions request succeeded. The API key is valid for this endpoint and model.",
-                "http_status": response.status_code,
-                "request_id": response.headers.get("x-request-id", ""),
-                "prompt_tokens": usage.get("prompt_tokens"),
-                "completion_tokens": usage.get("completion_tokens"),
-                "models_endpoint_status": models_status,
-                "available_models": model_ids[:25],
-                "model_list_note": model_list_note,
+                "ok": False,
+                "stage": "chat_completion",
+                "message": "No configured provider completed the test. Check API keys, provider quota, billing, model access and status.",
+                "providers": get_provider_overview(),
             }
+        return {
+            "ok": True,
+            "stage": "complete",
+            "provider": result["provider"],
+            "provider_name": result["provider_name"],
+            "provider_host": result["provider_host"],
+            "model": result["model"],
+            "http_status": result["http_status"],
+            "request_id": result["request_id"],
+            "message": "Live chat-completions test succeeded through the multi-provider router.",
+            "providers": get_provider_overview(),
+        }
     except httpx.TimeoutException:
-        return {"ok": False, "stage": "network", "message": "AI provider request timed out. Check provider status and outbound network access."}
+        return {"ok": False, "stage": "network", "message": "All usable AI provider attempts timed out.", "providers": get_provider_overview()}
     except httpx.HTTPError as exc:
-        return {"ok": False, "stage": "network", "message": f"AI provider network request failed ({exc.__class__.__name__})."}
+        return {"ok": False, "stage": "network", "message": f"AI provider network request failed ({exc.__class__.__name__}).", "providers": get_provider_overview()}
     except (KeyError, TypeError, ValueError):
-        return {"ok": False, "stage": "response", "message": "AI provider returned an unexpected response format."}
+        return {"ok": False, "stage": "response", "message": "AI provider returned an unexpected response format.", "providers": get_provider_overview()}
 
 
 

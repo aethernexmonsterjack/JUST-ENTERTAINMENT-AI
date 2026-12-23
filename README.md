@@ -274,3 +274,11 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 ## Safepay webhook queue limits and retention
 - The signed endpoint streams up to 1 MB of request data and caps pending/processing events at 5,000. When full it returns HTTP 503 with `Retry-After: 30`, so the provider can retry instead of silently dropping the event.
 - Processed event payloads are erased after applying the subscription update. Compact processed idempotency records are retained for 90 days; failed payloads are retained for owner retry for up to 180 days.
+
+
+## Multi-provider AI chat routing
+- Text replies can use separate optional keys for Google AI Studio, xAI Grok, Groq, NaraRouter, OpenRouter, Together AI, Hugging Face, Oxion AI, OpenAI and additional compatible providers.
+- The router discovers enabled models from each provider's `/models` endpoint, chooses a fast model for short chat and a stronger model for complex prompts, then falls back to the next configured provider on timeouts, rate limits, quota errors or service failures.
+- Failing providers enter a temporary exponential cooldown so repeated messages do not keep waiting on an unhealthy key. Provider priority and timeout/cooldown limits are configurable through Railway Variables.
+- API keys must be set only in Railway's private Variables panel. Keep them out of GitHub, screenshots, logs and chat. Use `docs/MULTI_PROVIDER_AI.md` for the complete key-name and setup reference.
+- This router handles text chat completions. Existing `AI_API_KEY` / `AI_BASE_URL` remain the compatibility route for image generation/editing, vision and audio transcription; those features need a provider that supports the matching endpoints.

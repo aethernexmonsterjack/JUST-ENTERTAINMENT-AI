@@ -4,6 +4,7 @@ from difflib import SequenceMatcher
 import httpx
 
 from app.config import settings
+from app.ai_router import chat_completion_with_fallback, has_configured_chat_providers
 
 
 SYSTEM_PROMPT = (
@@ -364,7 +365,7 @@ def _response_length(text: str, history=None) -> str:
 
 
 async def answer(text: str, history=None, style: str = "long_flirty"):
-    if not settings.ai_api_key:
+    if not has_configured_chat_providers():
         return None
 
     system_message = (
@@ -389,23 +390,17 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
     messages.append({"role": "user", "content": text[:1500]})
 
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(35, connect=10)) as client:
-            selected_model = await select_chat_model(client, text, history)
-
+        async with httpx.AsyncClient(timeout=httpx.Timeout(40, connect=8)) as client:
             async def generate(request_messages):
                 token_budget = {"short": 180, "normal": 480, "long": 900}[_response_length(text, history)]
-                request_body = build_chat_completion_payload(
-                    selected_model, request_messages, token_budget, temperature=0.9
+                result = await chat_completion_with_fallback(
+                    client,
+                    request_messages,
+                    text,
+                    max_tokens=token_budget,
+                    temperature=0.9,
                 )
-                response = await client.post(
-                    settings.ai_base_url.rstrip("/") + "/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.ai_api_key}"},
-                    json=request_body,
-                )
-                response.raise_for_status()
-                result = response.json()
-                generated = result["choices"][0]["message"]["content"]
-                return generated.strip() if isinstance(generated, str) and generated.strip() else None
+                return result.get("content") if result else None
 
             content = await generate(messages)
             if not content:
