@@ -13,6 +13,7 @@ import uuid
 import mimetypes
 import httpx
 from datetime import datetime, timedelta, timezone
+from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -22,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from typing import Literal
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -514,6 +515,62 @@ def serialize_message(item: Message):
 @app.get("/")
 def root():
     return RedirectResponse("/admin")
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_policy():
+    operator = html_escape(settings.app_operator_name or settings.app_name)
+    contact = html_escape(settings.privacy_contact_email)
+    contact_html = (
+        f'<a href="mailto:{contact}">{contact}</a>'
+        if contact else '<strong>Privacy contact is not configured yet.</strong>'
+    )
+    missing_notice = (
+        "" if contact and settings.app_operator_name else
+        '<p class="warning">Operator: configure APP_OPERATOR_NAME and PRIVACY_CONTACT_EMAIL before submitting this URL to Meta App Review.</p>'
+    )
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy Policy · {operator}</title>
+    <style>body{{font:16px/1.65 system-ui,sans-serif;max-width:850px;margin:40px auto;padding:0 20px;color:#222}}h1,h2{{line-height:1.2}}.warning{{padding:12px;background:#fff3cd;border:1px solid #e3c46a;border-radius:8px}}a{{color:#1659a8}}</style></head><body>
+    <h1>Privacy Policy</h1><p><strong>Operator:</strong> {operator}<br><strong>Last updated:</strong> {datetime.now(timezone.utc).date().isoformat()}</p>
+    {missing_notice}
+    <h2>Information processed</h2>
+    <p>This service connects an Instagram Professional account to an administrator-operated inbox and creator tools. Depending on features enabled, it processes Instagram-scoped sender identifiers, message text, message timestamps and identifiers, attachment URLs and media analysis, contact display names, tags, priority, opt-out/block settings, follow-up reminders, private administrator notes, saved conversation-memory notes, publishing schedules, generated media records, and security/audit events.</p>
+    <h2>How information is used</h2>
+    <p>Information is used to receive and respond to Instagram messages, provide the configured automated assistant, manage conversations and reminders, generate or edit administrator-requested content, publish content when an administrator schedules it, maintain security, and troubleshoot the service. Automated responses can be paused and individual contacts can be opted out.</p>
+    <h2>Meta and AI service providers</h2>
+    <p>Instagram data is received from and sent to Meta through the permissions granted to the connected app and account. When AI features are enabled, message text, conversation context, or administrator-selected media may be sent to the AI provider configured by the operator for processing. Provider terms, retention and billing apply separately. Do not submit passwords, payment-card details, government identifiers, or other unnecessary sensitive information to the assistant.</p>
+    <h2>Storage and retention</h2>
+    <p>Conversation records, contact settings, reminders and audit history are stored in the operator's configured application database until an administrator deletes them or the database is otherwise removed. Voice uploads are subject to MEDIA_RETENTION_DAYS (default 30 days when automatic cleanup is enabled). Generated images remain in application storage until deleted by an administrator. Exported backups and copies held by the hosting provider may need separate deletion and are not automatically erased by deleting a conversation in the dashboard.</p>
+    <h2>Access and security</h2>
+    <p>Access to the administration dashboard is restricted by administrator authentication and role permissions. API keys and Meta tokens should be stored in the hosting provider's secret manager and are not displayed in the dashboard. No internet service can guarantee absolute security; the operator must configure HTTPS, restrict access, protect database/storage backups and rotate compromised credentials.</p>
+    <h2>Your choices and requests</h2>
+    <p>You may ask the operator to stop automated replies, correct relevant contact details, or delete the locally stored conversation data associated with your Instagram account. The operator may request information reasonably needed to verify the request. Deleting local records does not delete copies in Instagram/Meta, third-party AI systems, or backups already exported or retained separately.</p>
+    <h2>Contact</h2><p>Privacy requests: {contact_html}</p>
+    <p>Data deletion instructions: <a href="/data-deletion">/data-deletion</a></p>
+    </body></html>"""
+
+
+@app.get("/data-deletion", response_class=HTMLResponse)
+def data_deletion_instructions():
+    operator = html_escape(settings.app_operator_name or settings.app_name)
+    contact = html_escape(settings.privacy_contact_email)
+    contact_html = (
+        f'<a href="mailto:{contact}?subject=Instagram%20data%20deletion%20request">{contact}</a>'
+        if contact else '<strong>Data deletion contact is not configured yet.</strong>'
+    )
+    missing_notice = (
+        "" if contact and settings.app_operator_name else
+        '<p class="warning">The operator must configure APP_OPERATOR_NAME and PRIVACY_CONTACT_EMAIL before using this URL for App Review.</p>'
+    )
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Data Deletion · {operator}</title>
+    <style>body{{font:16px/1.65 system-ui,sans-serif;max-width:850px;margin:40px auto;padding:0 20px;color:#222}}.warning{{padding:12px;background:#fff3cd;border:1px solid #e3c46a;border-radius:8px}}a{{color:#1659a8}}</style></head><body>
+    <h1>Data Deletion Instructions</h1><p><strong>Operator:</strong> {operator}</p>{missing_notice}
+    <p>To request deletion of data held by this service, contact {contact_html} with the subject “Instagram data deletion request”. Include your Instagram username, the account connected to the service, and the approximate date of your interaction. Do not include your password, access token, or other login credentials.</p>
+    <p>The operator will verify the request and remove the associated conversation/contact record and linked media-analysis records from the active application database. Deletion from Instagram/Meta itself must be requested through Meta/Instagram. Exported backups and copies held separately must be identified and handled by the operator under the applicable retention process.</p>
+    <p>For questions about processing or correction requests, use the same privacy contact.</p>
+    </body></html>"""
 
 
 @app.get("/health")
@@ -1443,6 +1500,35 @@ def update_contact(user_id: str, payload: ContactPayload, req: Request, db: Sess
     audit(db, "contact_updated", user_id + " " + json.dumps(changes, default=str))
     return {"ok": True, "user_id": user_id, **changes}
 
+
+
+@app.delete("/api/privacy/contacts/{user_id}")
+def delete_local_contact_data(user_id: str, req: Request, db: Session = Depends(get_db)):
+    admin(req, "manage")
+    protect_browser(req)
+    if not user_id or len(user_id) > 160:
+        raise HTTPException(status_code=422, detail="Invalid Instagram contact identifier.")
+    contact = db.get(Contact, user_id)
+    message_count = db.scalar(
+        select(func.count(Message.id)).where(Message.user_id == user_id)
+    ) or 0
+    media_count = db.scalar(
+        select(func.count(MediaAsset.id)).where(MediaAsset.user_id == user_id)
+    ) or 0
+    db.execute(delete(Message).where(Message.user_id == user_id))
+    db.execute(delete(MediaAsset).where(MediaAsset.user_id == user_id))
+    if contact:
+        db.delete(contact)
+    db.commit()
+    audit(db, "contact_data_deleted", f"{user_id}: messages={message_count}, media_records={media_count}")
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "messages_deleted": int(message_count),
+        "media_records_deleted": int(media_count),
+        "contact_deleted": bool(contact),
+        "note": "Only active application database records were deleted; exported backups, Meta/Instagram data and third-party provider copies are separate.",
+    }
 
 
 @app.get("/api/follow-ups")
