@@ -245,10 +245,12 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 - Admin, login and API responses send `Cache-Control: no-store`; baseline browser security headers are applied to responses, and cross-origin login POSTs are rejected.
 - Login throttling is local to one process. When running multiple instances, add shared edge/reverse-proxy rate limiting as described in [SECURITY.md](SECURITY.md).
 
-## Instagram webhook acknowledgement
-- Instagram webhook signatures are verified before the request is accepted. The endpoint rejects payloads larger than 1 MB and malformed event envelopes.
-- Verified event entries are handed to a FastAPI background task so media downloads, AI analysis and replies do not delay the HTTP acknowledgement to Meta.
-- Processing continues to use the persisted `ProcessedWebhookEvent` IDs to suppress redelivered messages. Background tasks run in the web process and are not a durable external queue; use a persistent queue/worker service for deployments that require guaranteed recovery after a process crash.
+## Durable Instagram webhook inbox
+- Instagram webhook signatures are verified before the request is accepted. Payloads over 1 MB, malformed envelopes and batches above 200 messaging events are rejected.
+- Each verified messaging event is persisted in `instagram_webhook_jobs` before Meta receives an HTTP 200 acknowledgement. A database-backed worker polls pending jobs and uses atomic expiring leases, so multiple app instances sharing the same database do not claim the same job concurrently.
+- Transient failures retry with exponential backoff up to 8 attempts. Exhausted jobs remain in a failed state for owner inspection/retry via `GET /api/webhooks/instagram/queue` and `POST /api/webhooks/instagram/queue/{event_id}/retry`.
+- Completed job payloads are cleared immediately; processed job metadata is retained for 90 days, and failed job payloads for up to 180 days. Contact-level and Meta-wide data deletion also remove matching queued events.
+- Queue persistence requires a durable database shared by all application instances. The worker is in-process but the queue is database-backed, so work survives restarts; a separate worker service is not required for a single deployment. Outbound Meta sends cannot be made exactly-once across a crash between Meta accepting a message and the local acknowledgement; a retry in that narrow interval can cause a duplicate reply.
 
 ## Automated repository security maintenance
 - GitHub CodeQL analyzes the Python backend and JavaScript dashboard on pushes, pull requests and a weekly schedule, using the extended security query suite.

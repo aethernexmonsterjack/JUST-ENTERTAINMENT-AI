@@ -53,35 +53,133 @@ def test_admin_api_requires_login():
     response = client.get("/api/dashboard")
     assert response.status_code == 401
 
-def test_instagram_webhook_validates_signature_and_queues_processing(monkeypatch):
+def test_instagram_webhook_persists_signed_events_and_deduplicates(monkeypatch):
     import hashlib
     import hmac
     import json
-    import app.main as main_module
+    import uuid
     from app.config import settings
+    from app.db import SessionLocal
+    from app.models import InstagramWebhookJob
 
     secret = "instagram-webhook-test-secret"
-    events = [{"messaging": [{"sender": {"id": "webhook-user"}, "message": {"mid": "m-test", "text": "hello"}}]}]
-    captured = {}
-
-    async def fake_processor(entries):
-        captured["entries"] = entries
-
-    monkeypatch.setattr(settings, "meta_app_secret", secret)
-    monkeypatch.setattr(main_module, "process_instagram_events", fake_processor)
-    raw = json.dumps({"object": "instagram", "entry": events}, separators=(",", ":")).encode()
+    message_id = "m-durable-" + uuid.uuid4().hex
+    event = {"sender": {"id": "webhook-user"}, "message": {"mid": message_id, "text": "hello"}}
+    raw = json.dumps({"object": "instagram", "entry": [{"messaging": [event]}]}, separators=(",", ":")).encode()
     signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    monkeypatch.setattr(settings, "meta_app_secret", secret)
 
-    invalid = client.post("/webhooks/instagram", content=raw, headers={"X-Hub-Signature-256": "sha256=" + "0" * 64})
+    invalid = client.post("/webhooks/instagram", content=raw, headers={
+        "X-Hub-Signature-256": "sha256=" + "0" * 64
+    })
     assert invalid.status_code == 403
 
-    accepted = client.post("/webhooks/instagram", content=raw, headers={
-        "Content-Type": "application/json",
-        "X-Hub-Signature-256": signature,
-    })
+    headers = {"Content-Type": "application/json", "X-Hub-Signature-256": signature}
+    accepted = client.post("/webhooks/instagram", content=raw, headers=headers)
     assert accepted.status_code == 200
-    assert accepted.json() == {"status": "accepted", "queued_events": 1}
-    assert captured["entries"] == events
+    assert accepted.json() == {
+        "status": "accepted", "queued_events": 1, "duplicate_events": 0
+    }
+    duplicate = client.post("/webhooks/instagram", content=raw, headers=headers)
+    assert duplicate.status_code == 200
+    assert duplicate.json() == {
+        "status": "accepted", "queued_events": 0, "duplicate_events": 1
+    }
+
+    from app.main import instagram_webhook_event_id
+    with SessionLocal() as db:
+        job = db.get(InstagramWebhookJob, instagram_webhook_event_id(event))
+        assert job is not None
+        assert job.status == "pending"
+        assert job.attempts == 0
+        assert json.loads(job.payload) == event
+        db.delete(job)
+        db.commit()
+
+
+def test_instagram_webhook_queue_retries_and_completes_jobs(monkeypatch):
+    import asyncio
+    import json
+    import uuid
+    import app.main as main_module
+    from app.db import SessionLocal
+    from app.models import InstagramWebhookJob
+
+    event_id = "queue-test-" + uuid.uuid4().hex
+    event = {"sender": {"id": "queue-user"}, "message": {"mid": event_id, "text": "hello"}}
+    with SessionLocal() as db:
+        db.add(InstagramWebhookJob(
+            event_id=event_id,
+            user_id="queue-user",
+            payload=json.dumps(event),
+            status="pending",
+            attempts=0,
+            available_at=main_module.utc_naive_now() - main_module.timedelta(seconds=1),
+        ))
+        db.commit()
+
+    calls = []
+    async def transient_then_success(value):
+        calls.append(value)
+        if len(calls) == 1:
+            raise RuntimeError("temporary provider failure")
+
+    monkeypatch.setattr(main_module, "process_instagram_event", transient_then_success)
+    first = asyncio.run(main_module.process_instagram_queue_once(limit=1))
+    assert first["retried"] == 1
+    with SessionLocal() as db:
+        job = db.get(InstagramWebhookJob, event_id)
+        assert job.status == "pending"
+        assert job.attempts == 1
+        assert "temporary provider failure" in job.last_error
+        job.available_at = main_module.utc_naive_now() - main_module.timedelta(seconds=1)
+        db.commit()
+
+    second = asyncio.run(main_module.process_instagram_queue_once(limit=1))
+    assert second["processed"] == 1
+    assert len(calls) == 2
+    with SessionLocal() as db:
+        job = db.get(InstagramWebhookJob, event_id)
+        assert job.status == "processed"
+        assert job.attempts == 2
+        assert job.payload == ""
+        db.delete(job)
+        db.commit()
+
+
+def test_instagram_webhook_queue_owner_can_inspect_and_retry_failed_jobs():
+    import json
+    import uuid
+    from app.db import SessionLocal
+    from app.models import InstagramWebhookJob
+
+    event_id = "queue-admin-test-" + uuid.uuid4().hex
+    with SessionLocal() as db:
+        db.add(InstagramWebhookJob(
+            event_id=event_id,
+            user_id="queue-admin-user",
+            payload=json.dumps({"sender": {"id": "queue-admin-user"}, "message": {"mid": event_id}}),
+            status="failed",
+            attempts=8,
+            available_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc).replace(tzinfo=None),
+            last_error="temporary failure",
+        ))
+        db.commit()
+
+    owner = _owner_client()
+    summary = owner.get("/api/webhooks/instagram/queue")
+    assert summary.status_code == 200
+    assert any(item["event_id"] == event_id for item in summary.json()["failed"])
+    retried = owner.post(f"/api/webhooks/instagram/queue/{event_id}/retry")
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "pending"
+    with SessionLocal() as db:
+        job = db.get(InstagramWebhookJob, event_id)
+        assert job.status == "pending"
+        assert job.attempts == 0
+        assert job.last_error == ""
+        db.delete(job)
+        db.commit()
 
 
 def test_media_host_allowlist():

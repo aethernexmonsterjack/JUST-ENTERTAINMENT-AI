@@ -93,6 +93,21 @@ class ProcessedWebhookEvent(Base):
     processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class InstagramWebhookJob(Base):
+    __tablename__ = "instagram_webhook_jobs"
+
+    event_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(160), default="", index=True)
+    payload: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True, default=None)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True, default=None)
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
 

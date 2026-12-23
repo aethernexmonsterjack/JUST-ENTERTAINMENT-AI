@@ -15,5 +15,7 @@
 - Keep HTTPS enabled end-to-end. The application does not manage certificates, network firewalls, backups or external edge rate limits.
 
 ## Webhook processing reliability
-- Instagram webhook HMAC signatures are checked before queueing event work, and oversized payloads are rejected.
-- The webhook endpoint acknowledges valid envelopes before running media/AI/reply processing in FastAPI background work. This work is still in-process and is not durable across a sudden host termination; use a persistent queue if lossless delivery is required.
+- Instagram webhook HMAC signatures are checked before durable event records are committed. The endpoint rejects oversized payloads and acknowledges only after persistence succeeds.
+- The database-backed queue uses atomic leases, bounded retries and owner-only failed-job inspection/retry endpoints. All app instances must share the same durable database; ephemeral local storage is not suitable for production queue durability.
+- Successfully processed payload bodies are erased immediately. Failed payloads are retained for owner retry and removed after the documented retention window. Local contact deletion and Meta's account-wide deletion callback purge associated queued records.
+- Delivery to Meta itself remains an external side effect: a crash after Meta accepts a reply but before the local worker marks it complete can result in a duplicate reply on retry.

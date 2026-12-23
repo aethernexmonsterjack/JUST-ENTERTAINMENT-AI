@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from typing import Literal
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -59,6 +59,7 @@ from app.models import (
     MediaAsset,
     Message,
     ProcessedWebhookEvent,
+    InstagramWebhookJob,
     QuickReply,
     Setting,
     ScheduledPost,
@@ -94,12 +95,14 @@ async def lifespan(application: FastAPI):
         raise RuntimeError("Unsafe production configuration: " + " ".join(security_issues))
     scheduler_task = asyncio.create_task(scheduler_loop())
     cleanup_task = asyncio.create_task(media_cleanup_loop())
+    webhook_task = asyncio.create_task(instagram_webhook_queue_loop())
     application.state.post_scheduler_task = scheduler_task
     application.state.media_cleanup_task = cleanup_task
+    application.state.instagram_webhook_task = webhook_task
     try:
         yield
     finally:
-        for task in (scheduler_task, cleanup_task):
+        for task in (scheduler_task, cleanup_task, webhook_task):
             task.cancel()
         for task in (scheduler_task, cleanup_task):
             try:
@@ -721,6 +724,7 @@ async def meta_data_deletion_callback(req: Request, db: Session = Depends(get_db
     db.execute(delete(MediaAsset))
     db.execute(delete(ScheduledPost))
     db.execute(delete(ProcessedWebhookEvent))
+    db.execute(delete(InstagramWebhookJob))
     db.execute(delete(AuditEvent))
 
     # Remove only files created by this app's random 128-bit media-token scheme.
@@ -1750,6 +1754,7 @@ def delete_local_contact_data(user_id: str, req: Request, db: Session = Depends(
     ) or 0
     db.execute(delete(Message).where(Message.user_id == user_id))
     db.execute(delete(MediaAsset).where(MediaAsset.user_id == user_id))
+    db.execute(delete(InstagramWebhookJob).where(InstagramWebhookJob.user_id == user_id))
     if contact:
         db.delete(contact)
     db.commit()
@@ -2706,115 +2711,348 @@ async def process_attachment(db: Session, user_id: str, attachment: dict):
     return kind.upper() + " analysis: " + analysis
 
 
-async def process_instagram_events(entries: list):
-    """Process verified Instagram webhook entries after promptly acknowledging Meta."""
+WEBHOOK_QUEUE_MAX_ATTEMPTS = 8
+WEBHOOK_QUEUE_BATCH_SIZE = 10
+WEBHOOK_QUEUE_LEASE_SECONDS = 1800
+
+
+def instagram_webhook_event_id(event: dict) -> str:
+    """Stable key for one Meta messaging event, including events without a message ID."""
+    message_id = str((event.get("message") or {}).get("mid") or "").strip()
+    if message_id:
+        return message_id[:255]
+    canonical = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def utc_naive_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+async def process_instagram_event(event: dict):
+    """Process a single, already-verified webhook event; raise errors for queue retries."""
+    if not isinstance(event, dict):
+        return
     with Session(engine) as db:
-        try:
-            for entry in entries:
-                for event in entry.get("messaging", []):
-                    sender = (event.get("sender") or {}).get("id")
-                    message = event.get("message") or {}
-                    reaction_event = event.get("reaction") or {}
-                    if sender and reaction_event.get("mid"):
-                        mid = str(reaction_event["mid"])
-                        stored = db.scalar(select(Message).where(Message.external_id == mid, Message.user_id == sender))
-                        if stored:
-                            stored.reaction = str(reaction_event.get("emoji") or "") if reaction_event.get("action") == "react" else ""
-                            db.commit()
-                        continue
-                    if not sender or message.get("is_echo"):
-                        continue
-                    event_id = message.get("mid")
-                    if not event_id:
-                        serialized = json.dumps(event, sort_keys=True, separators=(",", ":"))
-                        event_id = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-                    if db.get(ProcessedWebhookEvent, event_id):
-                        continue
+        sender = str((event.get("sender") or {}).get("id") or "").strip()
+        message = event.get("message") or {}
+        reaction_event = event.get("reaction") or {}
+        if sender and reaction_event.get("mid"):
+            mid = str(reaction_event["mid"])
+            stored = db.scalar(select(Message).where(
+                Message.external_id == mid, Message.user_id == sender
+            ))
+            if stored:
+                stored.reaction = (
+                    str(reaction_event.get("emoji") or "")
+                    if reaction_event.get("action") == "react" else ""
+                )
+                db.commit()
+            return
+        if not sender or message.get("is_echo"):
+            return
 
-                    text = (message.get("text") or "").strip()
-                    descriptions = []
-                    attachments = list(message.get("attachments") or [])
-                    story_ref = (message.get("reply_to") or {}).get("story") or message.get("story") or {}
-                    if story_ref.get("url") and not attachments:
-                        attachments.append({"type": "story_mention", "payload": {"url": story_ref["url"]}})
+        event_id = instagram_webhook_event_id(event)
+        already_ingested = db.get(ProcessedWebhookEvent, event_id)
+        existing_inbound = None
+        if already_ingested:
+            existing_inbound = db.scalar(select(Message).where(
+                Message.user_id == sender,
+                Message.direction == "in",
+                Message.external_id == event_id,
+            ))
+            # Older deployments may have recorded an empty body event without a
+            # corresponding message. It has nothing left to process.
+            if not existing_inbound:
+                return
+            incoming = existing_inbound.text
+        else:
+            text = str(message.get("text") or "").strip()
+            descriptions = []
+            attachments = list(message.get("attachments") or [])
+            story_ref = (message.get("reply_to") or {}).get("story") or message.get("story") or {}
+            if story_ref.get("url") and not attachments:
+                attachments.append({"type": "story_mention", "payload": {"url": story_ref["url"]}})
 
-                    for attachment in attachments[:5]:
-                        try:
-                            descriptions.append(await process_attachment(db, sender, attachment))
-                        except Exception as exc:
-                            logger.warning("Attachment processing failed: %s", exc.__class__.__name__)
-                            descriptions.append(str(attachment.get("type", "file")) + " received; automatic analysis was unavailable.")
+            for attachment in attachments[:5]:
+                try:
+                    descriptions.append(await process_attachment(db, sender, attachment))
+                except Exception as exc:
+                    logger.warning("Attachment processing failed: %s", exc.__class__.__name__)
+                    descriptions.append(
+                        str(attachment.get("type", "file"))
+                        + " received; automatic analysis was unavailable."
+                    )
 
-                    if not text and not descriptions:
-                        db.add(ProcessedWebhookEvent(event_id=event_id))
+            if not text and not descriptions:
+                db.add(ProcessedWebhookEvent(event_id=event_id))
+                db.commit()
+                return
+
+            contact = get_or_create_contact(db, sender)
+            normalized = text.casefold().strip()
+            if normalized in ("stop", "unsubscribe", "cancel", "opt out", "opt-out"):
+                contact.opted_out = True
+            elif normalized in ("start", "unstop", "subscribe"):
+                contact.opted_out = False
+
+            incoming = text or "User sent media."
+            if descriptions:
+                incoming += "\\n" + "\\n".join(descriptions)
+            db.add(Message(
+                user_id=sender,
+                direction="in",
+                text=incoming,
+                external_id=event_id,
+            ))
+            # This marker makes message ingestion idempotent. If later AI/send work
+            # fails, a queue retry reuses the stored inbound message rather than
+            # inserting another copy.
+            db.add(ProcessedWebhookEvent(event_id=event_id))
+            db.commit()
+
+        contact = get_or_create_contact(db, sender)
+        text = str(message.get("text") or "").strip()
+        auto_reaction = choose_message_reaction(text)
+        reaction_automation_enabled = (
+            setting(db, "bot_enabled", "true") == "true"
+            and setting(db, "human_takeover", "false") != "true"
+            and not contact.blocked
+            and not contact.opted_out
+            and contact.bot_enabled
+            and contact.auto_reactions_enabled
+        )
+        if reaction_automation_enabled and auto_reaction and message.get("mid"):
+            try:
+                if await send_reaction(sender, str(message["mid"]), auto_reaction):
+                    saved_message = db.scalar(select(Message).where(
+                        Message.external_id == event_id, Message.user_id == sender
+                    ))
+                    if saved_message:
+                        saved_message.reaction = auto_reaction
                         db.commit()
-                        continue
+            except Exception as exc:
+                logger.info("Optional auto-reaction skipped: %s", exc.__class__.__name__)
 
-                    contact = get_or_create_contact(db, sender)
-                    normalized = text.casefold().strip()
-                    if normalized in ("stop", "unsubscribe", "cancel", "opt out", "opt-out"):
-                        contact.opted_out = True
-                    elif normalized in ("start", "unstop", "subscribe"):
-                        contact.opted_out = False
+        auto_enabled = (
+            setting(db, "bot_enabled", "true") == "true"
+            and setting(db, "human_takeover", "false") != "true"
+            and not contact.blocked
+            and not contact.opted_out
+            and contact.bot_enabled
+        )
+        if not auto_enabled:
+            return
 
-                    incoming = text or "User sent media."
-                    if descriptions:
-                        incoming += "\n" + "\n".join(descriptions)
-                    db.add(Message(user_id=sender, direction="in", text=incoming, external_id=str(message.get("mid") or "")))
-                    db.add(ProcessedWebhookEvent(event_id=event_id))
-                    db.commit()
+        await send_typing_action(sender, "typing_on")
+        try:
+            output = await make_reply(db, sender, incoming)
+            if contact.delay_enabled:
+                low = max(0, min(120, int(contact.delay_min_seconds or 0)))
+                high = max(low, min(120, int(contact.delay_max_seconds or low)))
+                if high > 0:
+                    await asyncio.sleep(random.uniform(low, high))
+        finally:
+            await send_typing_action(sender, "typing_off")
+        delivered = await send_text(sender, output)
+        db.add(Message(
+            user_id=sender,
+            direction="out",
+            text=output,
+            handed_off=not delivered,
+        ))
+        db.commit()
 
-                    auto_reaction = choose_message_reaction(text)
-                    reaction_automation_enabled = (setting(db, "bot_enabled", "true") == "true" and setting(db, "human_takeover", "false") != "true" and not contact.blocked and not contact.opted_out and contact.bot_enabled and contact.auto_reactions_enabled)
-                    if reaction_automation_enabled and auto_reaction and message.get("mid"):
-                        try:
-                            if await send_reaction(sender, str(message["mid"]), auto_reaction):
-                                saved_message = db.scalar(select(Message).where(Message.external_id == str(message["mid"]), Message.user_id == sender))
-                                if saved_message:
-                                    saved_message.reaction = auto_reaction
-                                    db.commit()
-                        except Exception as exc:
-                            logger.info("Optional auto-reaction skipped: %s", exc.__class__.__name__)
 
-                    auto_enabled = (
-                        setting(db, "bot_enabled", "true") == "true"
-                        and setting(db, "human_takeover", "false") != "true"
-                        and not contact.blocked
-                        and not contact.opted_out
-                        and contact.bot_enabled
+async def process_instagram_queue_once(limit: int = WEBHOOK_QUEUE_BATCH_SIZE) -> dict:
+    """Claim and process durable webhook jobs; atomic leases prevent multi-instance double claims."""
+    batch_size = min(max(int(limit), 1), 50)
+    now = utc_naive_now()
+    eligible = or_(
+        and_(
+            InstagramWebhookJob.status == "pending",
+            InstagramWebhookJob.available_at <= now,
+        ),
+        and_(
+            InstagramWebhookJob.status == "processing",
+            InstagramWebhookJob.locked_until.is_not(None),
+            InstagramWebhookJob.locked_until <= now,
+        ),
+    )
+    with Session(engine) as db:
+        candidates = db.scalars(
+            select(InstagramWebhookJob.event_id)
+            .where(eligible)
+            .order_by(InstagramWebhookJob.received_at.asc())
+            .limit(batch_size)
+        ).all()
+        event_ids = list(candidates)
+
+    result = {"claimed": 0, "processed": 0, "retried": 0, "failed": 0}
+    for event_id in event_ids:
+        now = utc_naive_now()
+        lease_until = now + timedelta(seconds=WEBHOOK_QUEUE_LEASE_SECONDS)
+        with Session(engine) as db:
+            job = db.get(InstagramWebhookJob, event_id)
+            if not job:
+                continue
+            attempts = int(job.attempts or 0) + 1
+            claim = db.execute(
+                update(InstagramWebhookJob)
+                .where(InstagramWebhookJob.event_id == event_id, eligible)
+                .values(
+                    status="processing",
+                    attempts=attempts,
+                    locked_until=lease_until,
+                )
+            )
+            if claim.rowcount != 1:
+                db.rollback()
+                continue
+            payload_text = job.payload
+            db.commit()
+        result["claimed"] += 1
+
+        try:
+            event = json.loads(payload_text)
+            await process_instagram_event(event)
+        except Exception as exc:
+            retry_at = utc_naive_now() + timedelta(
+                seconds=min(900, 5 * (2 ** max(0, attempts - 1)))
+            )
+            final_failure = attempts >= WEBHOOK_QUEUE_MAX_ATTEMPTS
+            with Session(engine) as db:
+                db.execute(
+                    update(InstagramWebhookJob)
+                    .where(
+                        InstagramWebhookJob.event_id == event_id,
+                        InstagramWebhookJob.status == "processing",
+                        InstagramWebhookJob.locked_until == lease_until,
                     )
-                    if not auto_enabled:
-                        continue
-
-                    await send_typing_action(sender, "typing_on")
-                    try:
-                        output = await make_reply(db, sender, incoming)
-                        # Delays are opt-in per contact; everyone else keeps the normal fast path.
-                        if contact.delay_enabled:
-                            low = max(0, min(120, int(contact.delay_min_seconds or 0)))
-                            high = max(low, min(120, int(contact.delay_max_seconds or low)))
-                            if high > 0:
-                                await asyncio.sleep(random.uniform(low, high))
-                    finally:
-                        await send_typing_action(sender, "typing_off")
-                    delivered = await send_text(sender, output)
-                    db.add(
-                        Message(
-                            user_id=sender,
-                            direction="out",
-                            text=output,
-                            handed_off=not delivered,
-                        )
+                    .values(
+                        status="failed" if final_failure else "pending",
+                        available_at=retry_at,
+                        locked_until=None,
+                        last_error=(exc.__class__.__name__ + ": " + str(exc))[:1000],
                     )
-                    db.commit()
+                )
+                db.commit()
+            logger.warning(
+                "Instagram webhook job failed (attempt %s/%s): %s",
+                attempts, WEBHOOK_QUEUE_MAX_ATTEMPTS, exc.__class__.__name__,
+            )
+            result["failed" if final_failure else "retried"] += 1
+        else:
+            with Session(engine) as db:
+                db.execute(
+                    update(InstagramWebhookJob)
+                    .where(
+                        InstagramWebhookJob.event_id == event_id,
+                        InstagramWebhookJob.status == "processing",
+                        InstagramWebhookJob.locked_until == lease_until,
+                    )
+                    .values(
+                        status="processed",
+                        payload="",
+                        locked_until=None,
+                        last_error="",
+                        processed_at=utc_naive_now(),
+                    )
+                )
+                db.commit()
+            result["processed"] += 1
 
+    # Processed jobs retain only their idempotency/status metadata. Keep failures
+    # long enough for owner review and manual retry, then apply bounded retention.
+    retention_now = utc_naive_now()
+    with Session(engine) as db:
+        db.execute(delete(InstagramWebhookJob).where(
+            or_(
+                and_(
+                    InstagramWebhookJob.status == "processed",
+                    InstagramWebhookJob.processed_at < retention_now - timedelta(days=90),
+                ),
+                and_(
+                    InstagramWebhookJob.status == "failed",
+                    InstagramWebhookJob.received_at < retention_now - timedelta(days=180),
+                ),
+            )
+        ))
+        db.commit()
+    return result
+
+
+async def instagram_webhook_queue_loop():
+    """Poll the database-backed inbox; safe to run on more than one app instance."""
+    while True:
+        try:
+            result = await process_instagram_queue_once()
+            await asyncio.sleep(0.25 if result["claimed"] else 2)
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            db.rollback()
-            logger.exception("Instagram webhook background processing failed")
+            logger.exception("Instagram webhook queue worker tick failed")
+            await asyncio.sleep(5)
+
+
+@app.get("/api/webhooks/instagram/queue")
+def instagram_webhook_queue_status(req: Request, db: Session = Depends(get_db)):
+    owner_admin(req)
+    counts = {
+        str(status): int(count)
+        for status, count in db.execute(
+            select(InstagramWebhookJob.status, func.count(InstagramWebhookJob.event_id))
+            .group_by(InstagramWebhookJob.status)
+        ).all()
+    }
+    failures = db.scalars(
+        select(InstagramWebhookJob)
+        .where(InstagramWebhookJob.status == "failed")
+        .order_by(InstagramWebhookJob.received_at.desc())
+        .limit(20)
+    ).all()
+    return {
+        "counts": counts,
+        "max_attempts": WEBHOOK_QUEUE_MAX_ATTEMPTS,
+        "lease_seconds": WEBHOOK_QUEUE_LEASE_SECONDS,
+        "failed": [
+            {
+                "event_id": item.event_id,
+                "user_id": item.user_id,
+                "attempts": item.attempts,
+                "last_error": item.last_error,
+                "received_at": item.received_at.isoformat(),
+            }
+            for item in failures
+        ],
+    }
+
+
+@app.post("/api/webhooks/instagram/queue/{event_id}/retry")
+def retry_instagram_webhook_job(
+    event_id: str,
+    req: Request,
+    db: Session = Depends(get_db),
+):
+    owner_admin(req)
+    protect_browser(req)
+    item = db.get(InstagramWebhookJob, event_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Instagram webhook job not found.")
+    if item.status != "failed" or not item.payload:
+        raise HTTPException(status_code=409, detail="Only retained failed jobs can be retried.")
+    item.status = "pending"
+    item.attempts = 0
+    item.available_at = utc_naive_now()
+    item.locked_until = None
+    item.last_error = ""
+    db.commit()
+    audit(db, "instagram_webhook_job_retried", event_id)
+    return {"ok": True, "status": "pending"}
 
 
 @app.post("/webhooks/instagram")
-async def instagram_webhook(req: Request, background_tasks: BackgroundTasks):
+async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
     raw = await req.body()
     if len(raw) > 1024 * 1024:
         raise HTTPException(status_code=413, detail="Instagram webhook payload is too large.")
@@ -2833,11 +3071,57 @@ async def instagram_webhook(req: Request, background_tasks: BackgroundTasks):
     if not isinstance(body, dict) or not isinstance(body.get("entry", []), list):
         raise HTTPException(status_code=400, detail="Invalid Instagram webhook payload.")
 
-    entries = body.get("entry", [])
-    background_tasks.add_task(process_instagram_events, entries)
-    queued = sum(
-        len(entry.get("messaging") or [])
-        for entry in entries
-        if isinstance(entry, dict) and isinstance(entry.get("messaging", []), list)
-    )
-    return {"status": "accepted", "queued_events": queued}
+    events = []
+    for entry in body.get("entry", []):
+        if not isinstance(entry, dict):
+            raise HTTPException(status_code=400, detail="Invalid Instagram webhook entry.")
+        messaging = entry.get("messaging", [])
+        if not isinstance(messaging, list):
+            raise HTTPException(status_code=400, detail="Invalid Instagram messaging event list.")
+        for event in messaging:
+            if not isinstance(event, dict):
+                raise HTTPException(status_code=400, detail="Invalid Instagram messaging event.")
+            if (event.get("sender") or {}).get("id"):
+                events.append(event)
+    if len(events) > 200:
+        raise HTTPException(status_code=413, detail="Too many Instagram webhook events in one request.")
+
+    now = utc_naive_now()
+    queued = 0
+    duplicates = 0
+    for event in events:
+        event_id = instagram_webhook_event_id(event)
+        user_id = str((event.get("sender") or {}).get("id") or "").strip()[:160]
+        existing = db.get(InstagramWebhookJob, event_id)
+        if existing:
+            if existing.status == "failed" and existing.payload:
+                existing.status = "pending"
+                existing.attempts = 0
+                existing.available_at = now
+                existing.locked_until = None
+                existing.last_error = ""
+                queued += 1
+            else:
+                duplicates += 1
+            continue
+        try:
+            with db.begin_nested():
+                db.add(InstagramWebhookJob(
+                    event_id=event_id,
+                    user_id=user_id,
+                    payload=json.dumps(event, separators=(",", ":"), ensure_ascii=False),
+                    status="pending",
+                    attempts=0,
+                    available_at=now,
+                    received_at=now,
+                ))
+                db.flush()
+            queued += 1
+        except IntegrityError:
+            duplicates += 1
+    db.commit()
+    return {
+        "status": "accepted",
+        "queued_events": queued,
+        "duplicate_events": duplicates,
+    }
