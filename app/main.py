@@ -293,8 +293,8 @@ def config_issues():
             issues.append("Set INSTAGRAM_ACCOUNT_ID for the professional Instagram account.")
         if not settings.meta_verify_token or settings.meta_verify_token == "change-this-token":
             issues.append("Set a private META_VERIFY_TOKEN.")
-        if settings.meta_api_host not in {"graph.facebook.com", "graph.instagram.com"}:
-            issues.append("META_API_HOST must be graph.facebook.com or graph.instagram.com.")
+        if settings.meta_api_host != "graph.facebook.com":
+            issues.append("META_API_HOST must be graph.facebook.com for this Facebook Login integration.")
     return issues
 
 
