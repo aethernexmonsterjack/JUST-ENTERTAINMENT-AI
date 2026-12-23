@@ -38,7 +38,7 @@ async def download_media(url: str, limit: int = MAX_MEDIA_BYTES):
 
     headers = {}
     if "graph.facebook.com" in (urlparse(url).hostname or ""):
-        headers["Authorization"] = f"Bearer {settings.meta_access_token}"
+        headers["Authorization"] = f"Bearer {settings.meta_page_access_token or settings.meta_access_token}"
 
     chunks = []
     size = 0
