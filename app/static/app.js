@@ -188,7 +188,7 @@ $('ai-image-diagnostics-run').onclick=async()=>{
   if(!confirm('This sends one low-quality 1024×1024 image-generation request. Your provider may charge for it. Continue?'))return;
   const button=$('ai-image-diagnostics-run');button.disabled=true;button.textContent='Testing image model…';
   $('ai-diagnostics-result').innerHTML='<p class="muted">Sending a real image-generation test request…</p>';
-  try{renderAiDiagnostics(await api('/api/diagnostics/ai/image-check',{method:'POST',body:'{}'}))}
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/image-check',{method:'POST',body:JSON.stringify({confirm_cost:true})}))}
   catch(error){$('ai-diagnostics-result').textContent=error.message}
   finally{button.disabled=false;button.textContent='Test image model (billable)'}
 };
@@ -196,7 +196,7 @@ $('ai-media-diagnostics-run').onclick=async()=>{
   if(!confirm('This submits a small test image to the vision model and a 1-second silent WAV to the transcription endpoint. Provider usage may be billed. Continue?'))return;
   const button=$('ai-media-diagnostics-run');button.disabled=true;button.textContent='Testing vision + audio…';
   $('ai-diagnostics-result').innerHTML='<p class="muted">Testing image understanding and audio transcription endpoints…</p>';
-  try{renderAiDiagnostics(await api('/api/diagnostics/ai/media-check',{method:'POST',body:'{}'}))}
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/media-check',{method:'POST',body:JSON.stringify({confirm_cost:true})}))}
   catch(error){$('ai-diagnostics-result').textContent=error.message}
   finally{button.disabled=false;button.textContent='Test vision + transcription (billable)'}
 };
@@ -204,7 +204,7 @@ $('ai-image-edit-diagnostics-run').onclick=async()=>{
   if(!confirm('This sends one small generated reference PNG to the configured image-edit endpoint. It can create a 1024×1024 output and may incur a provider charge. Continue?'))return;
   const button=$('ai-image-edit-diagnostics-run');button.disabled=true;button.textContent='Testing image edit…';
   $('ai-diagnostics-result').innerHTML='<p class="muted">Sending a reference image and edit prompt to the image-edit endpoint…</p>';
-  try{renderAiDiagnostics(await api('/api/diagnostics/ai/image-edit-check',{method:'POST',body:'{}'}))}
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/image-edit-check',{method:'POST',body:JSON.stringify({confirm_cost:true})}))}
   catch(error){$('ai-diagnostics-result').textContent=error.message}
   finally{button.disabled=false;button.textContent='Test image editing (billable)'}
 };
