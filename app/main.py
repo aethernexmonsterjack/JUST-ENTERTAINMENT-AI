@@ -1180,7 +1180,7 @@ async def forward_conversation_message(user_id: str, message_id: int, payload: F
     recipient = db.get(Contact, recipient_id)
     if recipient and (recipient.blocked or recipient.opted_out):
         raise HTTPException(status_code=409, detail="The destination contact is blocked or opted out.")
-    if not settings.meta_access_token or not settings.instagram_account_id:
+    if not operational_meta_token() or not settings.instagram_account_id:
         raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
     forwarded = "↪ Forwarded message:\n" + source.text
     if payload.note.strip():
@@ -1269,7 +1269,7 @@ async def send_recorded_voice(
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
         raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
-    if not settings.meta_access_token or not settings.instagram_account_id:
+    if not operational_meta_token() or not settings.instagram_account_id:
         raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
     extension = voice_extension_for_mime(upload.content_type or "")
     if not extension:
@@ -1320,7 +1320,7 @@ async def send_conversation_attachment(
     contact = db.get(Contact, user_id)
     if contact and (contact.blocked or contact.opted_out):
         raise HTTPException(status_code=409, detail="This contact is blocked or opted out.")
-    if not settings.meta_access_token or not settings.instagram_account_id:
+    if not operational_meta_token() or not settings.instagram_account_id:
         raise HTTPException(status_code=503, detail="Instagram credentials are not configured.")
     if not is_public_https_url(payload.media_url):
         raise HTTPException(status_code=422, detail="Attachment must use a public HTTPS URL.")
