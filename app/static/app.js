@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
 let activeUser=null;
+let currentRole=null;
 let quickReplies=[];
 let allThreads=[];
 let selectedContacts=new Set();
@@ -61,12 +62,16 @@ async function loadAdminConsole(){
   try{
     const me=await api('/api/me');
     const label=me.username+' · '+String(me.role).toUpperCase();
+    currentRole=me.role;
     const diagnostics=$('integration-diagnostics');
     if(diagnostics)diagnostics.hidden=!['owner','admin'].includes(me.role);
+    const queuePanel=$('webhook-queue-panel');
+    if(queuePanel)queuePanel.hidden=me.role!=='owner';
     $('current-admin-label').textContent=label;
     $('current-admin-label-top').textContent=label;
     if(me.role!=='owner'){panel.hidden=true;return}
     panel.hidden=false;
+    await Promise.all([loadWebhookQueue(),loadPublishing()]);
     const rows=await api('/api/admin-users');
     $('admin-user-list').innerHTML=rows.length?rows.map(item=>'<div class="admin-user-row"><div class="admin-user-meta"><strong>'+safe(item.username)+'</strong><small>'+safe(item.role.toUpperCase())+' · created '+safe(time(item.created_at))+'</small><small>'+(item.last_login_at?'Last login '+safe(time(item.last_login_at)):'Never signed in')+'</small></div><select data-admin-role="'+item.id+'" aria-label="Role for '+safe(item.username)+'"><option value="admin" '+(item.role==='admin'?'selected':'')+'>Admin</option><option value="operator" '+(item.role==='operator'?'selected':'')+'>Operator</option><option value="viewer" '+(item.role==='viewer'?'selected':'')+'>Viewer</option></select><label class="admin-active"><input type="checkbox" data-admin-active="'+item.id+'" '+(item.is_active?'checked':'')+'> Active</label><input type="password" data-admin-password="'+item.id+'" placeholder="New password (optional)" minlength="12" maxlength="128" autocomplete="new-password"><button type="button" class="secondary" data-admin-save="'+item.id+'">Save</button><button type="button" class="danger" data-admin-delete="'+item.id+'">Delete</button></div>').join(''):'<p class="muted">No additional admin accounts created yet.</p>';
     $('admin-user-list').querySelectorAll('[data-admin-save]').forEach(button=>button.onclick=async()=>{
@@ -117,6 +122,39 @@ $('own-password-form').onsubmit=async event=>{
   finally{button.disabled=false}
 };
 
+
+async function loadWebhookQueue(){
+  const panel=$('webhook-queue-panel'),box=$('webhook-queue-result');
+  if(!panel||panel.hidden||currentRole!=='owner'||!box)return;
+  box.innerHTML='<p class="muted">Loading durable queue status…</p>';
+  try{
+    const data=await api('/api/webhooks/instagram/queue');
+    const counts=Object.entries(data.counts||{}).map(([status,count])=>(
+      '<span class="pill">'+safe(status)+': '+safe(count)+'</span>'
+    )).join(' ');
+    const failed=(data.failed||[]).map(item=>(
+      '<div class="diagnostic-row"><div><strong>Failed event · '+safe(item.event_id)+'</strong>'+
+      '<p>User: '+safe(item.user_id)+' · Attempts: '+safe(item.attempts)+'</p>'+
+      '<p>'+safe(item.last_error)+'</p>'+
+      '<small>'+safe(time(item.received_at))+'</small></div>'+
+      '<button type="button" class="secondary" data-retry-webhook="'+safe(item.event_id)+'">Retry event</button></div>'
+    )).join('');
+    box.innerHTML='<p>'+counts+'</p>'+
+      '<p class="muted">Automatic attempts: '+safe(data.max_attempts)+' · lease: '+safe(data.lease_seconds)+' seconds</p>'+
+      (failed||'<p class="muted">No failed webhook events.</p>');
+    box.querySelectorAll('[data-retry-webhook]').forEach(button=>button.onclick=async()=>{
+      const id=button.dataset.retryWebhook;
+      if(!confirm('Retry this failed webhook event? Its inbound content will be reprocessed.'))return;
+      button.disabled=true;
+      try{
+        await api('/api/webhooks/instagram/queue/'+encodeURIComponent(id)+'/retry',{method:'POST'});
+        await loadWebhookQueue();
+      }catch(error){showError(error);button.disabled=false}
+    });
+  }catch(error){box.textContent=error.message}
+}
+
+if($('webhook-queue-refresh'))$('webhook-queue-refresh').onclick=()=>loadWebhookQueue().catch(showError);
 
 function diagnosticHtml(title, ok, details){
   const state=ok===true?'Passed':ok===false?'Needs attention':'Manual';
@@ -645,7 +683,9 @@ async function loadPublishing(){
   $('publishing-list').innerHTML=items.length?items.map(item=>{
     const actions=item.status==='scheduled'
       ?'<button class="secondary" data-publish-now="'+item.id+'">Publish now</button><button class="danger" data-cancel-publish="'+item.id+'">Cancel</button>'
-      :'';
+      :(item.status==='failed'&&currentRole==='owner'
+        ?'<button class="secondary" data-retry-publish="'+item.id+'">Retry after checking Instagram</button>'
+        :'');
     const published=item.permalink&&item.status==='published'
       ?'<a href="'+safe(item.permalink)+'" target="_blank" rel="noopener noreferrer">Open Instagram post</a>'
       :'';
@@ -658,6 +698,15 @@ async function loadPublishing(){
   document.querySelectorAll('[data-cancel-publish]').forEach(button=>button.onclick=async()=>{
     try{await api('/api/publishing/posts/'+button.dataset.cancelPublish,{method:'DELETE'});await loadPublishing()}
     catch(error){showError(error)}
+  });
+  document.querySelectorAll('[data-retry-publish]').forEach(button=>button.onclick=async()=>{
+    if(!confirm('First check the Instagram account to confirm this post was NOT published. Retrying an expired job may otherwise duplicate the post.'))return;
+    button.disabled=true;
+    try{
+      const result=await api('/api/publishing/posts/'+button.dataset.retryPublish+'/retry',{method:'POST'});
+      alert(result.warning||'Publish retry queued.');
+      await loadPublishing();
+    }catch(error){showError(error);button.disabled=false}
   });
 }
 function insightValue(item){
@@ -1134,3 +1183,4 @@ load();
 setInterval(()=>{loadThreads().catch(console.error);if(activeUser)loadThread().catch(console.error)},5000);
 setInterval(()=>loadSafepayBilling().catch(console.error),60000);
 setInterval(()=>loadFollowUps().catch(console.error),30000);
+setInterval(()=>{if(currentRole==='owner'&&$('webhook-queue-panel')&&!$('webhook-queue-panel').hidden)loadWebhookQueue().catch(console.error)},30000);

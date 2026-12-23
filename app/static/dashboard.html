@@ -86,6 +86,12 @@
       <button id="ai-image-edit-diagnostics-run" type="button" class="secondary">Test image editing (billable)</button>
       <div id="ai-diagnostics-result" class="diagnostic-result" aria-live="polite"><p class="muted">Run the text check after adding AI_API_KEY and selecting a supported model.</p></div>
     </article>
+    <article id="webhook-queue-panel" hidden>
+      <h3>Durable Instagram webhook queue</h3>
+      <p class="muted">Pending events survive app restarts. Failed jobs are retained for owner review and manual retry.</p>
+      <button id="webhook-queue-refresh" type="button" class="secondary">Refresh webhook queue</button>
+      <div id="webhook-queue-result" class="diagnostic-result" aria-live="polite"><p class="muted">Queue status loads for the owner account.</p></div>
+    </article>
   </div>
 </section>
 
