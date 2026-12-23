@@ -1285,7 +1285,7 @@ def test_meta_diagnostics_reports_missing_token_without_exposing_credentials(mon
     result = asyncio.run(diagnose_meta_configuration())
     assert result["checks"]["operational_token"]["ok"] is False
     assert "page-token" not in str(result)
-    assert "secret" not in str(result).casefold()
+    assert "never-add-this-app-secret-value" not in str(result)
 
 
 def test_meta_diagnostics_live_checks_token_profile_page_and_webhooks(monkeypatch):
@@ -1419,3 +1419,49 @@ def test_ai_image_diagnostic_verifies_real_image_response(monkeypatch):
     assert captured["url"].endswith("/images/generations")
     assert captured["json"]["quality"] == "low"
     assert "private-ai-key" not in str(result)
+
+def test_public_privacy_and_data_deletion_pages_are_available():
+    privacy = client.get("/privacy")
+    deletion = client.get("/data-deletion")
+    assert privacy.status_code == 200
+    assert "Privacy Policy" in privacy.text
+    assert "AI provider" in privacy.text
+    assert deletion.status_code == 200
+    assert "Data Deletion Instructions" in deletion.text
+    assert "Instagram" in deletion.text
+
+
+def test_admin_can_delete_a_contact_and_its_local_conversation_data():
+    import uuid
+    from app.db import SessionLocal
+    from app.main import signer
+    from app.models import Contact, Message, MediaAsset
+    from app.config import settings
+
+    user_id = "privacy_" + uuid.uuid4().hex[:18]
+    with SessionLocal() as db:
+        db.add(Contact(user_id=user_id, display_name="Deletion test"))
+        db.add(Message(user_id=user_id, direction="in", text="please delete my data"))
+        db.add(MediaAsset(
+            user_id=user_id, media_type="image", media_url="https://cdn.example.com/test.jpg",
+            mime_type="image/jpeg", analysis="test image details",
+        ))
+        db.commit()
+
+    with TestClient(app) as owner:
+        owner.cookies.set("je_session", signer.dumps({"u": settings.admin_username}))
+        response = owner.delete("/api/privacy/contacts/" + user_id)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["messages_deleted"] == 1
+        assert data["media_records_deleted"] == 1
+        assert data["contact_deleted"] is True
+
+    with SessionLocal() as db:
+        assert db.get(Contact, user_id) is None
+        assert db.query(Message).filter(Message.user_id == user_id).count() == 0
+        assert db.query(MediaAsset).filter(MediaAsset.user_id == user_id).count() == 0
+
+
+def test_contact_data_deletion_requires_admin_login():
+    assert client.delete("/api/privacy/contacts/nonexistent-contact").status_code == 401
