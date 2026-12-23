@@ -1,10 +1,10 @@
 # Multi-provider AI chat setup
 
-The text-chat router supports separate optional API keys. Add only the providers you own and have enabled; no provider keys are bundled with the app.
+The text-chat router supports optional API keys for providers that expose an OpenAI-compatible Chat Completions API. Add only providers you own and have enabled; no provider keys are bundled with the app. API base URLs below are the defaults used by this repository.
 
-## Provider keys
+## Provider keys and API bases
 
-| Provider | Railway variable | Default API base |
+| Provider | Railway key variable | OpenAI-compatible API base |
 |---|---|---|
 | Google AI Studio / Gemini | `GOOGLE_AI_API_KEY` or `GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | xAI / Grok | `XAI_API_KEY` | `https://api.x.ai/v1` |
@@ -18,15 +18,23 @@ The text-chat router supports separate optional API keys. Add only the providers
 | Cerebras | `CEREBRAS_API_KEY` | `https://api.cerebras.ai/v1` |
 | DeepSeek | `DEEPSEEK_API_KEY` | `https://api.deepseek.com` |
 | Fireworks AI | `FIREWORKS_API_KEY` | `https://api.fireworks.ai/inference/v1` |
-| Mistral | `MISTRAL_API_KEY` | `https://api.mistral.ai/v1` |
-| Perplexity | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai` |
+| Mistral | `MISTRAL_API_KEY` | `https://api.mistral.ai/openai/v1` |
+| Perplexity Orchestrator (chat) | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai/orchestrator/v1` |
 | SambaNova | `SAMBANOVA_API_KEY` | `https://api.sambanova.ai/v1` |
 | NVIDIA NIM | `NVIDIA_API_KEY` | `https://integrate.api.nvidia.com/v1` |
 | SiliconFlow | `SILICONFLOW_API_KEY` | `https://api.siliconflow.com/v1` |
 | Nebius AI Studio | `NEBIUS_API_KEY` | `https://api.studio.nebius.com/v1` |
 | DeepInfra | `DEEPINFRA_API_KEY` | `https://api.deepinfra.com/v1/openai` |
-| Novita AI | `NOVITA_API_KEY` | `https://api.novita.ai/v3/openai` |
-| Alibaba Model Studio / Qwen | `QWEN_API_KEY` or `DASHSCOPE_API_KEY` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
+| Novita AI | `NOVITA_API_KEY` | `https://api.novita.ai/openai` |
+| Alibaba Model Studio / Qwen (Singapore) | `QWEN_API_KEY` or `DASHSCOPE_API_KEY` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
+
+Important endpoint details:
+- Mistral's native `/v1` API is not the OpenAI-compatible route used by this app. The compatible endpoint is `/openai/v1`.
+- Perplexity separates its APIs. This app sends OpenAI Chat Completions requests, so it uses the Orchestrator base `/orchestrator/v1`, not the Agent API base `/v1`.
+- Novita's OpenAI-compatible base is `https://api.novita.ai/openai`; the older `/v3/openai` path is not the current SDK base.
+- Qwen/DashScope URLs are region-specific. The Singapore/international base above must match the region in which the API key was created. Use the matching regional base for keys created elsewhere.
+
+Provider-specific overrides use the matching `<PROVIDER>_BASE_URL` and `<PROVIDER>_MODEL` names from `.env.example`. Keep model variables set to `auto` to let the router inspect the provider's model catalog where supported; only pin an exact model ID when needed.
 
 ## Routing behaviour
 
