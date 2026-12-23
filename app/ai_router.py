@@ -53,14 +53,14 @@ SPECS = (
     ProviderSpec("cerebras", "Cerebras", ("cerebras_api_key",), "cerebras_base_url", "cerebras_model", "https://api.cerebras.ai/v1", "llama-3.3-70b", "llama-3.3-70b"),
     ProviderSpec("deepseek", "DeepSeek", ("deepseek_api_key",), "deepseek_base_url", "deepseek_model", "https://api.deepseek.com", "deepseek-chat", "deepseek-reasoner"),
     ProviderSpec("fireworks", "Fireworks AI", ("fireworks_api_key",), "fireworks_base_url", "fireworks_model", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/llama-v3p1-8b-instruct", "accounts/fireworks/models/deepseek-v3p1"),
-    ProviderSpec("mistral", "Mistral", ("mistral_api_key",), "mistral_base_url", "mistral_model", "https://api.mistral.ai/v1", "mistral-small-latest", "mistral-large-latest"),
-    ProviderSpec("perplexity", "Perplexity", ("perplexity_api_key",), "perplexity_base_url", "perplexity_model", "https://api.perplexity.ai", "sonar", "sonar-pro"),
+    ProviderSpec("mistral", "Mistral", ("mistral_api_key",), "mistral_base_url", "mistral_model", "https://api.mistral.ai/openai/v1", "mistral-small-latest", "mistral-large-latest"),
+    ProviderSpec("perplexity", "Perplexity", ("perplexity_api_key",), "perplexity_base_url", "perplexity_model", "https://api.perplexity.ai/orchestrator/v1", "sonar", "sonar-pro"),
     ProviderSpec("sambanova", "SambaNova", ("sambanova_api_key",), "sambanova_base_url", "sambanova_model", "https://api.sambanova.ai/v1", "Meta-Llama-3.3-70B-Instruct", "DeepSeek-R1"),
     ProviderSpec("nvidia", "NVIDIA NIM", ("nvidia_api_key",), "nvidia_base_url", "nvidia_model", "https://integrate.api.nvidia.com/v1", "meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1"),
     ProviderSpec("siliconflow", "SiliconFlow", ("siliconflow_api_key",), "siliconflow_base_url", "siliconflow_model", "https://api.siliconflow.com/v1", "deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1"),
     ProviderSpec("nebius", "Nebius AI Studio", ("nebius_api_key",), "nebius_base_url", "nebius_model", "https://api.studio.nebius.com/v1", "meta-llama/Meta-Llama-3.1-8B-Instruct", "deepseek-ai/DeepSeek-R1"),
     ProviderSpec("deepinfra", "DeepInfra", ("deepinfra_api_key",), "deepinfra_base_url", "deepinfra_model", "https://api.deepinfra.com/v1/openai", "meta-llama/Meta-Llama-3.1-8B-Instruct", "deepseek-ai/DeepSeek-R1"),
-    ProviderSpec("novita", "Novita AI", ("novita_api_key",), "novita_base_url", "novita_model", "https://api.novita.ai/v3/openai", "meta-llama/llama-3.1-8b-instruct", "deepseek/deepseek-r1"),
+    ProviderSpec("novita", "Novita AI", ("novita_api_key",), "novita_base_url", "novita_model", "https://api.novita.ai/openai", "meta-llama/llama-3.1-8b-instruct", "deepseek/deepseek-r1"),
     ProviderSpec("qwen", "Alibaba Model Studio / Qwen", ("qwen_api_key", "dashscope_api_key"), "qwen_base_url", "qwen_model", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen-plus", "qwen-max"),
 )
 
