@@ -601,7 +601,10 @@ def parse_meta_signed_request(value: str) -> dict:
     user_id = str(payload.get("user_id") or "").strip()
     if not user_id or len(user_id) > 256:
         raise HTTPException(status_code=400, detail="Meta signed request does not contain a valid user ID.")
-    expires = int(payload.get("expires") or 0)
+    try:
+        expires = int(payload.get("expires") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Meta signed request expiry is invalid.")
     if expires and expires < int(time.time()):
         raise HTTPException(status_code=401, detail="Meta signed request has expired.")
     return {"user_id": user_id}
@@ -658,7 +661,7 @@ async def meta_data_deletion_callback(req: Request, db: Session = Depends(get_db
     # Remove only files created by this app's random 128-bit media-token scheme.
     removed_files = 0
     allowed_extensions = {".aac", ".m4a", ".mp3", ".ogg", ".wav", ".webm", ".png", ".jpg", ".jpeg", ".webp"}
-    for path in VOICE_UPLOAD_DIR.iterdir():
+    for path in (VOICE_UPLOAD_DIR.iterdir() if VOICE_UPLOAD_DIR.exists() else []):
         if path.is_symlink() or not path.is_file():
             continue
         if re.fullmatch(r"[0-9a-f]{32}", path.stem) and path.suffix.lower() in allowed_extensions:
