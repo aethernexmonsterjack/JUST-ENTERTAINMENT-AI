@@ -1722,3 +1722,68 @@ def test_ai_image_edit_diagnostic_validates_reference_and_output(monkeypatch):
     assert captured["files"][0][0] == "image[]"
     assert captured["files"][0][1][2] == "image/png"
     assert "private-image-edit-key" not in str(result)
+
+def test_inbound_image_analysis_resolves_auto_model_and_uses_reasoning_payload(monkeypatch):
+    import asyncio
+    import app.media as media_module
+    from app.config import settings
+
+    captured = {}
+    class FakeResponse:
+        def __init__(self, payload): self.payload = payload
+        def raise_for_status(self): pass
+        def json(self): return self.payload
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def get(self, url, **kwargs):
+            return FakeResponse({"data": [{"id": "gpt-6-luna"}]})
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["json"] = kwargs["json"]
+            return FakeResponse({"choices": [{"message": {"content": "A colourful geometric pattern."}}]})
+
+    monkeypatch.setattr(settings, "ai_api_key", "private-vision-key")
+    monkeypatch.setattr(settings, "ai_model", "auto")
+    monkeypatch.setattr(settings, "ai_fallback_model", "gpt-6-luna")
+    monkeypatch.setattr(media_module.httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(media_module.inspect_image(
+        bytes.fromhex("89504e470d0a1a0a") + b"valid-test-image",
+        "image/png",
+    ))
+    assert result == "A colourful geometric pattern."
+    assert captured["json"]["model"] == "gpt-6-luna"
+    assert captured["json"]["reasoning_effort"] == "none"
+    assert captured["json"]["max_completion_tokens"] == 280
+    assert "temperature" not in captured["json"]
+    assert "max_tokens" not in captured["json"]
+
+
+def test_inbound_audio_transcription_uses_configured_current_model(monkeypatch):
+    import asyncio
+    import app.media as media_module
+    from app.config import settings
+
+    captured = {}
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {"text": "test transcript"}
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["data"] = kwargs["data"]
+            captured["files"] = kwargs["files"]
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "ai_api_key", "private-transcribe-key")
+    monkeypatch.setattr(settings, "ai_transcription_model", "gpt-transcribe")
+    monkeypatch.setattr(media_module.httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(media_module.transcribe_audio(b"fake-audio", "clip.wav", "audio/wav"))
+    assert result == "test transcript"
+    assert captured["url"].endswith("/audio/transcriptions")
+    assert captured["data"]["model"] == "gpt-transcribe"
+    assert captured["files"]["file"][0] == "clip.wav"
