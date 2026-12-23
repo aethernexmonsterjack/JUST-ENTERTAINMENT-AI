@@ -39,6 +39,100 @@ services:
         value: https://api.openai.com/v1
       - key: AI_MODEL
         sync: false
+      - key: GOOGLE_AI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_AI_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: XAI_API_KEY
+        sync: false
+      - key: XAI_BASE_URL
+        value: https://api.x.ai/v1
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: NARA_ROUTER_API_KEY
+        sync: false
+      - key: NARAROUTER_API_KEY
+        sync: false
+      - key: NARA_ROUTER_BASE_URL
+        value: https://router.bynara.id/v1
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: TOGETHER_API_KEY
+        sync: false
+      - key: TOGETHER_BASE_URL
+        value: https://api.together.ai/v1
+      - key: HF_TOKEN
+        sync: false
+      - key: HUGGINGFACE_API_KEY
+        sync: false
+      - key: HUGGINGFACE_BASE_URL
+        value: https://router.huggingface.co/v1
+      - key: OXION_API_KEY
+        sync: false
+      - key: OXION_AI_API_KEY
+        sync: false
+      - key: OXION_BASE_URL
+        value: https://www.oxionai.com/v1
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: CEREBRAS_API_KEY
+        sync: false
+      - key: CEREBRAS_BASE_URL
+        value: https://api.cerebras.ai/v1
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com
+      - key: FIREWORKS_API_KEY
+        sync: false
+      - key: FIREWORKS_BASE_URL
+        value: https://api.fireworks.ai/inference/v1
+      - key: MISTRAL_API_KEY
+        sync: false
+      - key: MISTRAL_BASE_URL
+        value: https://api.mistral.ai/openai/v1
+      - key: PERPLEXITY_API_KEY
+        sync: false
+      - key: PERPLEXITY_BASE_URL
+        value: https://api.perplexity.ai/orchestrator/v1
+      - key: SAMBANOVA_API_KEY
+        sync: false
+      - key: SAMBANOVA_BASE_URL
+        value: https://api.sambanova.ai/v1
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: NVIDIA_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: SILICONFLOW_API_KEY
+        sync: false
+      - key: SILICONFLOW_BASE_URL
+        value: https://api.siliconflow.com/v1
+      - key: NEBIUS_API_KEY
+        sync: false
+      - key: NEBIUS_BASE_URL
+        value: https://api.studio.nebius.com/v1
+      - key: DEEPINFRA_API_KEY
+        sync: false
+      - key: DEEPINFRA_BASE_URL
+        value: https://api.deepinfra.com/v1/openai
+      - key: NOVITA_API_KEY
+        sync: false
+      - key: NOVITA_BASE_URL
+        value: https://api.novita.ai/openai
+      - key: QWEN_API_KEY
+        sync: false
+      - key: DASHSCOPE_API_KEY
+        sync: false
+      - key: QWEN_BASE_URL
+        value: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
       - key: AI_FALLBACK_MODEL
         sync: false
       - key: AI_TRANSCRIPTION_MODEL
