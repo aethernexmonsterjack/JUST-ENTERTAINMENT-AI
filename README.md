@@ -255,3 +255,8 @@ The conversation view also supports selecting up to 100 messages and applying Pi
 ## Automated repository security maintenance
 - GitHub CodeQL analyzes the Python backend and JavaScript dashboard on pushes, pull requests and a weekly schedule, using the extended security query suite.
 - Dependabot checks Python dependencies and GitHub Actions references weekly and proposes update pull requests; review and test update PRs before merging.
+
+## Scheduled publishing worker reliability
+- Scheduled posts are claimed with an atomic database update and a one-hour lease, preventing multiple app instances sharing the database from publishing the same pending row concurrently.
+- Temporary publish failures retry automatically up to five attempts with exponential backoff. The job then remains failed for owner review.
+- A job left in `processing` after its worker lease expires is marked failed for manual review rather than blindly published again. Meta may have accepted the publish before the app crashed, so check the Instagram account before using `POST /api/publishing/posts/{post_id}/retry`.

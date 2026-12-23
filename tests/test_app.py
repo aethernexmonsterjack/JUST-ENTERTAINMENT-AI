@@ -182,6 +182,98 @@ def test_instagram_webhook_queue_owner_can_inspect_and_retry_failed_jobs():
         db.commit()
 
 
+def test_scheduled_post_retries_transient_failures_then_publishes(monkeypatch):
+    import asyncio
+    import uuid
+    import app.scheduler as scheduler
+    from datetime import datetime, timedelta, timezone
+    from app.db import SessionLocal
+    from app.models import ScheduledPost
+
+    post_id = None
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with SessionLocal() as db:
+        post = ScheduledPost(
+            media_type="IMAGE",
+            media_url="https://example.com/retry-image.jpg",
+            caption="retry scheduler test",
+            scheduled_for=now - timedelta(minutes=5),
+            next_attempt_at=now - timedelta(minutes=5),
+            status="scheduled",
+        )
+        db.add(post)
+        db.commit()
+        post_id = post.id
+
+    calls = []
+    async def transient_then_success(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("temporary publish failure")
+        return {
+            "container_id": "container-success",
+            "media_id": "media-success",
+            "permalink": "https://instagram.com/p/success",
+            "config_issue": "",
+        }
+
+    monkeypatch.setattr(scheduler, "publish_image_or_reel", transient_then_success)
+    assert asyncio.run(scheduler.process_scheduled_post(post_id)) is True
+    with SessionLocal() as db:
+        post = db.get(ScheduledPost, post_id)
+        assert post.status == "scheduled"
+        assert post.attempts == 1
+        assert post.next_attempt_at > scheduler.utc_naive()
+        post.next_attempt_at = scheduler.utc_naive() - timedelta(seconds=1)
+        db.commit()
+
+    assert asyncio.run(scheduler.process_scheduled_post(post_id)) is True
+    assert len(calls) == 2
+    with SessionLocal() as db:
+        post = db.get(ScheduledPost, post_id)
+        assert post.status == "published"
+        assert post.attempts == 2
+        assert post.locked_until is None
+        assert post.next_attempt_at is None
+        assert post.published_media_id == "media-success"
+        db.delete(post)
+        db.commit()
+
+
+def test_expired_scheduled_post_lease_is_failed_for_manual_review():
+    import uuid
+    from datetime import datetime, timedelta, timezone
+    from app.db import SessionLocal
+    from app.models import ScheduledPost
+    from app.scheduler import recover_expired_processing_posts
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with SessionLocal() as db:
+        post = ScheduledPost(
+            media_type="IMAGE",
+            media_url="https://example.com/possibly-published.jpg",
+            caption="stale lease test",
+            scheduled_for=now - timedelta(hours=2),
+            status="processing",
+            attempts=1,
+            locked_until=now - timedelta(seconds=5),
+            updated_at=now - timedelta(hours=1),
+        )
+        db.add(post)
+        db.commit()
+        post_id = post.id
+
+    recovered = recover_expired_processing_posts(now)
+    assert recovered >= 1
+    with SessionLocal() as db:
+        post = db.get(ScheduledPost, post_id)
+        assert post.status == "failed"
+        assert post.locked_until is None
+        assert "Check the Instagram account" in post.error
+        db.delete(post)
+        db.commit()
+
+
 def test_media_host_allowlist():
     assert safe_media_url("https://scontent.xx.fbcdn.net/media.jpg")
     assert safe_media_url("https://lookaside.fbsbx.com/media")

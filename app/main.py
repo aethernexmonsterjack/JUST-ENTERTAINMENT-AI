@@ -165,6 +165,15 @@ with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN snoozed_until DATETIME NULL")
     if 'follow_up_at' not in contact_columns:
         connection.exec_driver_sql("ALTER TABLE contacts ADD COLUMN follow_up_at DATETIME NULL")
+    scheduled_columns = {
+        column['name'] for column in __import__('sqlalchemy').inspect(engine).get_columns('scheduled_posts')
+    }
+    if 'attempts' not in scheduled_columns:
+        connection.exec_driver_sql("ALTER TABLE scheduled_posts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+    if 'next_attempt_at' not in scheduled_columns:
+        connection.exec_driver_sql("ALTER TABLE scheduled_posts ADD COLUMN next_attempt_at DATETIME NULL")
+    if 'locked_until' not in scheduled_columns:
+        connection.exec_driver_sql("ALTER TABLE scheduled_posts ADD COLUMN locked_until DATETIME NULL")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 VOICE_UPLOAD_DIR = Path(settings.media_upload_dir)
 VOICE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -1945,6 +1954,8 @@ def serialize_scheduled_post(item: ScheduledPost):
         "caption": item.caption,
         "scheduled_for": item.scheduled_for.replace(tzinfo=timezone.utc).isoformat() if item.scheduled_for else "",
         "status": item.status,
+        "attempts": int(item.attempts or 0),
+        "next_attempt_at": item.next_attempt_at.isoformat() if item.next_attempt_at else None,
         "container_id": item.container_id,
         "published_media_id": item.published_media_id,
         "permalink": item.permalink,
@@ -2553,6 +2564,8 @@ def create_scheduled_post(payload: ScheduledPostPayload, req: Request, db: Sessi
         caption=payload.caption.strip(),
         scheduled_for=scheduled,
         status="scheduled",
+        attempts=0,
+        next_attempt_at=scheduled,
     )
     db.add(item)
     db.commit()
@@ -2569,9 +2582,33 @@ def publish_post_now(post_id: int, req: Request, db: Session = Depends(get_db)):
     if not item or item.status != "scheduled":
         raise HTTPException(status_code=404, detail="Scheduled post not found or no longer pending.")
     item.scheduled_for = datetime.now(timezone.utc).replace(tzinfo=None)
+    item.next_attempt_at = item.scheduled_for
+    item.locked_until = None
     db.commit()
     audit(db, "post_publish_now_requested", str(post_id))
     return {"ok": True, "status": "queued"}
+
+
+@app.post("/api/publishing/posts/{post_id}/retry")
+def retry_failed_scheduled_post(post_id: int, req: Request, db: Session = Depends(get_db)):
+    owner_admin(req)
+    protect_browser(req)
+    item = db.get(ScheduledPost, post_id)
+    if not item or item.status != "failed":
+        raise HTTPException(status_code=404, detail="Failed scheduled post not found.")
+    item.status = "scheduled"
+    item.attempts = 0
+    item.scheduled_for = datetime.now(timezone.utc).replace(tzinfo=None)
+    item.next_attempt_at = item.scheduled_for
+    item.locked_until = None
+    item.error = ""
+    db.commit()
+    audit(db, "scheduled_post_retry_requested", str(post_id))
+    return {
+        "ok": True,
+        "status": "scheduled",
+        "warning": "Confirm in Instagram that the post was not published before retrying an expired or ambiguous job.",
+    }
 
 
 @app.delete("/api/publishing/posts/{post_id}")

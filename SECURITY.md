@@ -19,3 +19,7 @@
 - The database-backed queue uses atomic leases, bounded retries and owner-only failed-job inspection/retry endpoints. All app instances must share the same durable database; ephemeral local storage is not suitable for production queue durability.
 - Successfully processed payload bodies are erased immediately. Failed payloads are retained for owner retry and removed after the documented retention window. Local contact deletion and Meta's account-wide deletion callback purge associated queued records.
 - Delivery to Meta itself remains an external side effect: a crash after Meta accepts a reply but before the local worker marks it complete can result in a duplicate reply on retry.
+
+## Publishing worker safety
+- Scheduled posts use atomic claims, a one-hour lease, bounded retry/backoff and stale-lease detection.
+- Expired in-progress jobs are placed in failed/manual-review state, not automatically republished, to reduce duplicate-post risk after uncertain Meta responses. Owner retry should only be used after checking the Instagram account.
