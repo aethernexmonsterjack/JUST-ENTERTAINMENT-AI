@@ -190,9 +190,9 @@ def _choose_model(provider: Provider, ids: list[str], complex_request: bool) -> 
     if provider.model and provider.model.lower() not in {"", "auto", "automatic"}:
         return provider.model
     if provider.id in {"nara", "openrouter"}:
-        wanted = "auto/bynara" if provider.id == "nara" else "openrouter/auto"
-        if wanted in ids:
-            return wanted
+        return "auto/bynara" if provider.id == "nara" else "openrouter/auto"
+    if provider.id == "legacy" and not complex_request and provider.simple.casefold() in {item.casefold() for item in ids}:
+        return provider.simple
     ignored = ("embedding", "moderation", "transcrib", "whisper", "tts", "speech", "realtime", "image", "audio")
     usable = [m for m in ids if m and not any(x in m.lower() for x in ignored)]
     if not usable:
@@ -271,9 +271,19 @@ async def chat_completion_with_fallback(client: httpx.AsyncClient, messages: lis
         try:
             model = await select_provider_model(client, provider, text)
             response = await client.post(provider.base + "/chat/completions", headers={"Authorization": "Bearer " + provider.key, "Content-Type": "application/json", "Accept": "application/json"}, json=_payload(model, messages, max_tokens, temperature), timeout=httpx.Timeout(timeout, connect=min(5.0, timeout)))
-            if not getattr(response, "is_success", 200 <= int(getattr(response, "status_code", 500)) < 300):
-                _cooldown(provider, response.status_code, response.headers.get("retry-after"))
-                log.warning("AI provider %s returned HTTP %s; trying the next provider.", provider.id, response.status_code)
+            status_code = getattr(response, "status_code", None)
+            is_success = getattr(response, "is_success", None)
+            if is_success is None:
+                if status_code is None:
+                    response.raise_for_status()
+                    is_success = True
+                    status_code = 200
+                else:
+                    is_success = 200 <= int(status_code) < 300
+            if not is_success:
+                headers = getattr(response, "headers", {})
+                _cooldown(provider, status_code, headers.get("retry-after") if hasattr(headers, "get") else None)
+                log.warning("AI provider %s returned HTTP %s; trying the next provider.", provider.id, status_code)
                 continue
             payload = response.json()
             content = _extract_text(payload) if isinstance(payload, dict) else None
@@ -282,7 +292,8 @@ async def chat_completion_with_fallback(client: httpx.AsyncClient, messages: lis
                 log.warning("AI provider %s returned no text; trying the next provider.", provider.id)
                 continue
             _success(provider)
-            return {"content": content, "provider": provider.id, "provider_name": provider.name, "provider_host": urlsplit(provider.base).hostname, "model": model, "http_status": response.status_code, "request_id": response.headers.get("x-request-id", "")}
+            headers = getattr(response, "headers", {})
+            return {"content": content, "provider": provider.id, "provider_name": provider.name, "provider_host": urlsplit(provider.base).hostname, "model": model, "http_status": status_code or 200, "request_id": headers.get("x-request-id", "") if hasattr(headers, "get") else ""}
         except httpx.TimeoutException:
             _cooldown(provider)
             log.warning("AI provider %s timed out; trying the next provider.", provider.id)
