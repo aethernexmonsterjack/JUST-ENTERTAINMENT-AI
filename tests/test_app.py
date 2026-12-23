@@ -1257,3 +1257,165 @@ def test_bootstrap_owner_cannot_change_password_from_dashboard():
         })
         assert response.status_code == 409
         assert "ADMIN_PASSWORD" in response.json()["detail"]
+
+def test_integration_diagnostics_require_manage_permission():
+    assert client.post("/api/diagnostics/meta/check", json={}).status_code == 401
+    assert client.post("/api/diagnostics/ai/check", json={}).status_code == 401
+    assert client.post("/api/diagnostics/ai/image-check", json={}).status_code == 401
+
+
+def test_operational_meta_token_prefers_explicit_page_token(monkeypatch):
+    from app.config import settings
+    from app.meta_api import operational_meta_token
+
+    monkeypatch.setattr(settings, "meta_page_access_token", "page-token")
+    monkeypatch.setattr(settings, "meta_access_token", "legacy-token")
+    assert operational_meta_token() == "page-token"
+    monkeypatch.setattr(settings, "meta_page_access_token", "")
+    assert operational_meta_token() == "legacy-token"
+
+
+def test_meta_diagnostics_reports_missing_token_without_exposing_credentials(monkeypatch):
+    import asyncio
+    from app.config import settings
+    from app.meta_diagnostics import diagnose_meta_configuration
+
+    monkeypatch.setattr(settings, "meta_page_access_token", "")
+    monkeypatch.setattr(settings, "meta_access_token", "")
+    result = asyncio.run(diagnose_meta_configuration())
+    assert result["checks"]["operational_token"]["ok"] is False
+    assert "page-token" not in str(result)
+    assert "secret" not in str(result).casefold()
+
+
+def test_meta_diagnostics_live_checks_token_profile_page_and_webhooks(monkeypatch):
+    import asyncio
+    import json
+    import app.meta_diagnostics as diagnostics
+    from app.config import settings
+
+    permissions = [
+        "instagram_basic", "instagram_manage_messages", "pages_manage_metadata",
+        "instagram_content_publish", "instagram_manage_comments",
+        "instagram_manage_insights", "pages_show_list", "pages_read_engagement",
+    ]
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        headers = {"x-request-id": "meta-diagnostic-test"}
+        def __init__(self, payload): self.payload = payload
+        def json(self): return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def get(self, url, **kwargs):
+            if url.endswith("/debug_token"):
+                return FakeResponse({"data": {"is_valid": True, "type": "PAGE", "app_id": "app-1", "expires_at": 0, "scopes": permissions}})
+            if url.endswith("/me/accounts"):
+                return FakeResponse({"data": [{
+                    "id": "page-1", "name": "Test Page", "tasks": ["MESSAGING"],
+                    "instagram_business_account": {"id": "ig-1", "username": "test_ig"},
+                    "access_token": "never-return-this-token",
+                }]})
+            if url.endswith("/ig-1"):
+                return FakeResponse({"id": "ig-1", "username": "test_ig"})
+            if url.endswith("/page-1/subscribed_apps"):
+                return FakeResponse({"data": [{"id": "app-1", "subscribed_fields": ["messages", "messaging_postbacks"]}]})
+            if url.endswith("/page-1"):
+                return FakeResponse({"id": "page-1", "name": "Test Page", "instagram_business_account": {"id": "ig-1", "username": "test_ig"}})
+            raise AssertionError("Unexpected Meta diagnostic URL: " + url)
+
+    monkeypatch.setattr(settings, "meta_page_access_token", "page-secret-value")
+    monkeypatch.setattr(settings, "meta_access_token", "old-secret-value")
+    monkeypatch.setattr(settings, "meta_user_access_token", "user-secret-value")
+    monkeypatch.setattr(settings, "meta_app_id", "app-1")
+    monkeypatch.setattr(settings, "meta_app_secret", "app-secret-value")
+    monkeypatch.setattr(settings, "meta_page_id", "page-1")
+    monkeypatch.setattr(settings, "instagram_account_id", "ig-1")
+    monkeypatch.setattr(settings, "meta_api_host", "graph.facebook.com")
+    monkeypatch.setattr(settings, "meta_graph_version", "v27.0")
+    monkeypatch.setattr(diagnostics.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(diagnostics.diagnose_meta_configuration())
+    assert result["checks"]["token_validity"]["ok"] is True
+    assert result["checks"]["instagram_profile"]["ok"] is True
+    assert result["checks"]["page_link"]["ok"] is True
+    assert result["checks"]["page_discovery"]["ok"] is True
+    assert result["checks"]["page_webhook_subscription"]["ok"] is True
+    assert result["permission_groups"]["instagram_messaging"]["ok"] is True
+    serialized = json.dumps(result)
+    for secret in ("page-secret-value", "old-secret-value", "user-secret-value", "app-secret-value", "never-return-this-token"):
+        assert secret not in serialized
+
+
+def test_ai_chat_diagnostic_makes_live_compatible_requests(monkeypatch):
+    import asyncio
+    import app.ai_diagnostics as diagnostics
+    from app.config import settings
+
+    calls = []
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        headers = {"x-request-id": "ai-diagnostic-test"}
+        def __init__(self, payload): self.payload = payload
+        def json(self): return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def get(self, url, **kwargs):
+            calls.append(("GET", url))
+            return FakeResponse({"data": [{"id": "gpt-4o-mini"}]})
+        async def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs["json"]["model"]))
+            return FakeResponse({"choices": [{"message": {"content": "READY"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 1}})
+
+    monkeypatch.setattr(settings, "ai_api_key", "private-ai-key")
+    monkeypatch.setattr(settings, "ai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(settings, "ai_model", "auto")
+    monkeypatch.setattr(diagnostics.httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(diagnostics.verify_ai_chat_access())
+    assert result["ok"] is True
+    assert result["model"] == "gpt-4o-mini"
+    assert result["request_id"] == "ai-diagnostic-test"
+    assert any(call[0] == "POST" and call[1].endswith("/chat/completions") for call in calls)
+    assert "private-ai-key" not in str(result)
+
+
+def test_ai_image_diagnostic_verifies_real_image_response(monkeypatch):
+    import asyncio
+    import base64
+    import app.ai_diagnostics as diagnostics
+    from app.config import settings
+
+    image_bytes = bytes.fromhex("89504e470d0a1a0a") + b"fake-image"
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    captured = {}
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+        headers = {"x-request-id": "ai-image-test"}
+        def json(self): return {"data": [{"b64_json": encoded}]}
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["json"] = kwargs["json"]
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "ai_api_key", "private-ai-key")
+    monkeypatch.setattr(settings, "ai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(settings, "ai_image_model", "gpt-image-2.6-flare")
+    monkeypatch.setattr(diagnostics.httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(diagnostics.verify_ai_image_generation_access())
+    assert result["ok"] is True
+    assert result["output_bytes"] == len(image_bytes)
+    assert captured["url"].endswith("/images/generations")
+    assert captured["json"]["quality"] == "low"
+    assert "private-ai-key" not in str(result)
