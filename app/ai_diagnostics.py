@@ -39,7 +39,10 @@ def _provider_error(response: httpx.Response) -> str:
     if response.status_code == 401:
         return "API key rejected (HTTP 401). Create/check the API key and project permissions."
     if response.status_code == 403:
-        return "Provider denied this request (HTTP 403). Check project permissions, region and billing."
+        return (
+            "Provider denied this request (HTTP 403). Check project permissions, region and billing. "
+            "For OpenAI GPT Image models, complete API Organization Verification if the model requires it."
+        )
     if response.status_code == 404:
         return "Endpoint or model not found (HTTP 404). Check AI_BASE_URL and the selected model."
     if response.status_code == 429:
@@ -261,6 +264,17 @@ async def verify_ai_image_generation_access() -> dict:
                 return {"ok": False, "stage": "image_generation", "model": settings.ai_image_model, "message": "Provider returned invalid base64 image data."}
             if not data:
                 return {"ok": False, "stage": "image_generation", "model": settings.ai_image_model, "message": "Provider returned an empty image."}
+            if not (
+                data.startswith(bytes.fromhex("89504e470d0a1a0a"))
+                or data.startswith(bytes.fromhex("ffd8ff"))
+                or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+            ):
+                return {
+                    "ok": False,
+                    "stage": "image_generation",
+                    "model": settings.ai_image_model,
+                    "message": "Provider returned base64 data, but its bytes are not a recognised PNG, JPEG or WebP image.",
+                }
             return {
                 "ok": True,
                 "stage": "complete",
