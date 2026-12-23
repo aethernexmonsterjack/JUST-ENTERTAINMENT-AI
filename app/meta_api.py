@@ -7,7 +7,7 @@ import httpx
 from app.config import settings
 
 
-ALLOWED_GRAPH_HOSTS = {"graph.facebook.com", "graph.instagram.com"}
+ALLOWED_GRAPH_HOSTS = {"graph.facebook.com"}
 ACCOUNT_METRICS = {
     "reach", "follower_count", "profile_views", "website_clicks",
     "accounts_engaged", "total_interactions", "likes", "comments",
@@ -23,7 +23,7 @@ class MetaAPIError(RuntimeError):
 def graph_base():
     host = settings.meta_api_host.strip().lower()
     if host not in ALLOWED_GRAPH_HOSTS:
-        raise MetaAPIError("META_API_HOST must be graph.facebook.com or graph.instagram.com")
+        raise MetaAPIError("This integration uses Facebook Login; META_API_HOST must be graph.facebook.com")
     return f"https://{host}/{settings.meta_graph_version}"
 
 
