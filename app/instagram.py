@@ -39,7 +39,7 @@ async def send_attachment(recipient: str, media_type: str, media_url: str) -> bo
     """Send a publicly hosted image, video or audio attachment through Instagram Messaging."""
     if media_type not in {"image", "video", "audio"}:
         return False
-    if not settings.meta_access_token or not settings.instagram_account_id:
+    if not (settings.meta_page_access_token or settings.meta_access_token) or not settings.instagram_account_id:
         return False
     url = (
         f"https://{settings.meta_api_host}/{settings.meta_graph_version}/"
@@ -49,7 +49,7 @@ async def send_attachment(recipient: str, media_type: str, media_url: str) -> bo
         async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=8)) as client:
             response = await client.post(
                 url,
-                headers={"Authorization": f"Bearer {settings.meta_access_token}"},
+                headers={"Authorization": f"Bearer {settings.meta_page_access_token or settings.meta_access_token}"},
                 json={
                     "recipient": {"id": recipient},
                     "message": {
