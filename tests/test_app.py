@@ -1369,9 +1369,11 @@ def test_ai_chat_diagnostic_makes_live_compatible_requests(monkeypatch):
         async def __aexit__(self, *args): pass
         async def get(self, url, **kwargs):
             calls.append(("GET", url))
-            return FakeResponse({"data": [{"id": "gpt-4o-mini"}]})
+            return FakeResponse({"data": [
+                {"id": "gpt-6.3-astra"}, {"id": "gpt-6-luna"}, {"id": "gpt-4o-mini"}
+            ]})
         async def post(self, url, **kwargs):
-            calls.append(("POST", url, kwargs["json"]["model"]))
+            calls.append(("POST", url, kwargs["json"]))
             return FakeResponse({"choices": [{"message": {"content": "READY"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 1}})
 
     monkeypatch.setattr(settings, "ai_api_key", "private-ai-key")
@@ -1380,9 +1382,13 @@ def test_ai_chat_diagnostic_makes_live_compatible_requests(monkeypatch):
     monkeypatch.setattr(diagnostics.httpx, "AsyncClient", FakeClient)
     result = asyncio.run(diagnostics.verify_ai_chat_access())
     assert result["ok"] is True
-    assert result["model"] == "gpt-4o-mini"
+    assert result["model"] == "gpt-6-luna"
     assert result["request_id"] == "ai-diagnostic-test"
-    assert any(call[0] == "POST" and call[1].endswith("/chat/completions") for call in calls)
+    chat_call = next(call for call in calls if call[0] == "POST" and call[1].endswith("/chat/completions"))
+    assert chat_call[2]["reasoning_effort"] == "none"
+    assert chat_call[2]["max_completion_tokens"] == 12
+    assert "temperature" not in chat_call[2]
+    assert "max_tokens" not in chat_call[2]
     assert "private-ai-key" not in str(result)
 
 
@@ -1596,3 +1602,39 @@ def test_meta_data_deletion_callback_requires_app_secret_and_public_https(monkey
             data={"signed_request": "anything.anything"},
         )
         assert missing_secret.status_code == 503
+
+def test_ai_answer_uses_current_gpt6_chat_completion_parameters(monkeypatch):
+    import asyncio
+    import app.ai as ai_module
+    from app.config import settings
+
+    captured = {}
+    class FakeResponse:
+        def __init__(self, payload): self.payload = payload
+        def raise_for_status(self): pass
+        def json(self): return self.payload
+    class FakeClient:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def get(self, url, **kwargs):
+            return FakeResponse({"data": [{"id": "gpt-6.3-astra"}, {"id": "gpt-6-luna"}]})
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["json"] = kwargs["json"]
+            return FakeResponse({"choices": [{"message": {"content": "Hello, good to see you!"}}]})
+
+    monkeypatch.setattr(settings, "ai_api_key", "fake-gpt6-key")
+    monkeypatch.setattr(settings, "ai_model", "auto")
+    monkeypatch.setattr(settings, "ai_fallback_model", "gpt-6-luna")
+    monkeypatch.setattr(ai_module.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(ai_module.answer("Hey", history=[]))
+    assert result == "Hello, good to see you!"
+    assert captured["url"].endswith("/chat/completions")
+    assert captured["json"]["model"] == "gpt-6-luna"
+    assert captured["json"]["reasoning_effort"] == "none"
+    assert captured["json"]["max_completion_tokens"] == 180
+    assert "temperature" not in captured["json"]
+    assert "max_tokens" not in captured["json"]
+    assert "fake-gpt6-key" not in str(result)
