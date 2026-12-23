@@ -930,6 +930,7 @@ def setup_checklist(req: Request):
             {"key": "privacy_operator", "label": "Privacy policy operator name", "configured": bool(settings.app_operator_name)},
             {"key": "privacy_email", "label": "Privacy and deletion contact email", "configured": bool(settings.privacy_contact_email)},
             {"key": "ai_key", "label": "AI provider API key", "configured": bool(settings.ai_api_key)},
+            {"key": "ai_transcription_model", "label": "Configured AI transcription model", "configured": bool(settings.ai_transcription_model)},
             {"key": "api_host", "label": "Meta Graph API host (" + settings.meta_api_host + ")", "configured": settings.meta_api_host == "graph.facebook.com"},
             {"key": "admin_password", "label": "Non-default admin password", "configured": settings.admin_password != "change-this-password"},
             {"key": "safepay_secret", "label": "Safepay merchant secret", "configured": bool(settings.safepay_secret_key)},
