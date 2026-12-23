@@ -159,6 +159,17 @@ function renderAiDiagnostics(data){
   if(data.model_list_note)fields.push(diagnosticHtml('Model list note',null,data.model_list_note));
   if(data.prompt_tokens!==undefined||data.completion_tokens!==undefined)fields.push(diagnosticHtml('Usage',true,'Prompt tokens: '+(data.prompt_tokens??'n/a')+' · completion tokens: '+(data.completion_tokens??'n/a')));
   if(data.output_bytes)fields.push(diagnosticHtml('Image output',true,data.output_bytes+' bytes'));
+  if(data.steps){
+    for(const [name,step] of Object.entries(data.steps)){
+      fields.push(diagnosticHtml(name.replaceAll('_',' '),step.ok,[
+        step.message||'',
+        step.model?'Model: '+step.model:'',
+        step.http_status?'HTTP '+step.http_status:'',
+        step.request_id?'Request ID: '+step.request_id:'',
+        step.transcript_characters!==undefined?'Transcript chars: '+step.transcript_characters:'',
+      ].filter(Boolean).join(' · ')));
+    }
+  }
   box.innerHTML=fields.join('');
 }
 $('meta-diagnostics-run').onclick=async()=>{
@@ -183,6 +194,23 @@ $('ai-image-diagnostics-run').onclick=async()=>{
   catch(error){$('ai-diagnostics-result').textContent=error.message}
   finally{button.disabled=false;button.textContent='Test image model (billable)'}
 };
+$('ai-media-diagnostics-run').onclick=async()=>{
+  if(!confirm('This submits a small test image to the vision model and a 1-second silent WAV to the transcription endpoint. Provider usage may be billed. Continue?'))return;
+  const button=$('ai-media-diagnostics-run');button.disabled=true;button.textContent='Testing vision + audio…';
+  $('ai-diagnostics-result').innerHTML='<p class="muted">Testing image understanding and audio transcription endpoints…</p>';
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/media-check',{method:'POST',body:'{}'}))}
+  catch(error){$('ai-diagnostics-result').textContent=error.message}
+  finally{button.disabled=false;button.textContent='Test vision + transcription (billable)'}
+};
+$('ai-image-edit-diagnostics-run').onclick=async()=>{
+  if(!confirm('This sends one small generated reference PNG to the configured image-edit endpoint. It can create a 1024×1024 output and may incur a provider charge. Continue?'))return;
+  const button=$('ai-image-edit-diagnostics-run');button.disabled=true;button.textContent='Testing image edit…';
+  $('ai-diagnostics-result').innerHTML='<p class="muted">Sending a reference image and edit prompt to the image-edit endpoint…</p>';
+  try{renderAiDiagnostics(await api('/api/diagnostics/ai/image-edit-check',{method:'POST',body:'{}'}))}
+  catch(error){$('ai-diagnostics-result').textContent=error.message}
+  finally{button.disabled=false;button.textContent='Test image editing (billable)'}
+};
+
 
 async function loadSafepayBilling(){
   const panel=$('billing-console');
