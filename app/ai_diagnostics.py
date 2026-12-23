@@ -11,6 +11,11 @@ import httpx
 from app.config import settings
 
 
+def _is_reasoning_chat_model(model_id: str) -> bool:
+    name = (model_id or "").casefold()
+    return name.startswith(("gpt-6", "o1", "o3", "o4"))
+
+
 def _provider_error(response: httpx.Response) -> str:
     try:
         payload = response.json()
@@ -62,6 +67,9 @@ def _select_diagnostic_model(model_ids: list[str]) -> str:
     ]
     if not usable:
         return (settings.ai_fallback_model or "").strip()
+    luna = [item for item in usable if item.casefold() == "gpt-6-luna"]
+    if luna:
+        return luna[0]
     small = [item for item in usable if any(marker in item.casefold() for marker in ("mini", "nano", "flash", "fast"))]
     return sorted(small or usable)[0]
 
@@ -110,18 +118,21 @@ async def verify_ai_chat_access() -> dict:
                     "model_list_note": model_list_note,
                 }
 
+            test_body = {
+                "model": selected_model,
+                "messages": [
+                    {"role": "system", "content": "This is a connectivity test. Reply with exactly: READY"},
+                    {"role": "user", "content": "Connection check."},
+                ],
+            }
+            if _is_reasoning_chat_model(selected_model):
+                test_body.update({"reasoning_effort": "none", "max_completion_tokens": 12})
+            else:
+                test_body.update({"max_tokens": 12, "temperature": 0})
             response = await client.post(
                 base + "/chat/completions",
                 headers=headers,
-                json={
-                    "model": selected_model,
-                    "messages": [
-                        {"role": "system", "content": "This is a connectivity test. Reply with exactly: READY"},
-                        {"role": "user", "content": "Connection check."},
-                    ],
-                    "max_tokens": 12,
-                    "temperature": 0,
-                },
+                json=test_body,
             )
             if not response.is_success:
                 return {
