@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     ai_model: str = "auto"
     ai_image_model: str = "gpt-image-2.6-flare"
     ai_fallback_model: str = "gpt-6-luna"
+    ai_transcription_model: str = "gpt-transcribe"
     meta_verify_token: str = "change-this-token"
     meta_app_id: str = ""
     meta_app_secret: str = ""
