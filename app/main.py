@@ -3281,7 +3281,19 @@ async def instagram_webhook(req: Request, db: Session = Depends(get_db)):
             InstagramWebhookJob.status.in_(("pending", "processing"))
         )
     ) or 0)
-    if pending_count + len(events) > WEBHOOK_QUEUE_MAX_PENDING:
+    # Count only genuinely new/requeueable IDs against capacity. Provider
+    # redeliveries that are already pending or processed must still be acked
+    # while the queue is full, otherwise retry storms can never drain.
+    capacity_ids = set()
+    for event, _encoded in events:
+        event_id = instagram_webhook_event_id(event)
+        existing = db.get(InstagramWebhookJob, event_id)
+        if existing:
+            if existing.status == "failed" and existing.payload:
+                capacity_ids.add(event_id)
+        elif not db.get(ProcessedWebhookEvent, event_id):
+            capacity_ids.add(event_id)
+    if pending_count + len(capacity_ids) > WEBHOOK_QUEUE_MAX_PENDING:
         raise HTTPException(
             status_code=503,
             detail="Instagram webhook queue is at capacity; Meta should retry this delivery.",

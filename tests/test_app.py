@@ -168,6 +168,58 @@ def test_instagram_webhook_persists_signed_events_and_deduplicates(monkeypatch):
     }
 
 
+def test_instagram_webhook_full_queue_still_acknowledges_duplicate_deliveries(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import uuid
+    import app.main as main_module
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import InstagramWebhookJob
+
+    secret = "instagram-full-queue-test-secret"
+    message_id = "m-existing-pending-" + uuid.uuid4().hex
+    event = {"sender": {"id": "capacity-user"}, "message": {"mid": message_id, "text": "hello"}}
+    raw = json.dumps({"object": "instagram", "entry": [{"messaging": [event]}]}, separators=(",", ":")).encode()
+    signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    monkeypatch.setattr(settings, "meta_app_secret", secret)
+    monkeypatch.setattr(main_module, "WEBHOOK_QUEUE_MAX_PENDING", 1)
+
+    with SessionLocal() as db:
+        db.add(InstagramWebhookJob(
+            event_id=message_id,
+            user_id="capacity-user",
+            payload=json.dumps(event),
+            status="pending",
+            attempts=0,
+            available_at=main_module.utc_naive_now(),
+        ))
+        db.commit()
+
+    response = client.post("/webhooks/instagram", content=raw, headers={
+        "Content-Type": "application/json",
+        "X-Hub-Signature-256": signature,
+    })
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "accepted", "queued_events": 0, "duplicate_events": 1
+    }
+
+    new_event = {"sender": {"id": "capacity-user"}, "message": {"mid": "m-new-" + uuid.uuid4().hex, "text": "new"}}
+    new_raw = json.dumps({"object": "instagram", "entry": [{"messaging": [new_event]}]}, separators=(",", ":")).encode()
+    new_signature = "sha256=" + hmac.new(secret.encode(), new_raw, hashlib.sha256).hexdigest()
+    rejected = client.post("/webhooks/instagram", content=new_raw, headers={
+        "Content-Type": "application/json",
+        "X-Hub-Signature-256": new_signature,
+    })
+    assert rejected.status_code == 503
+    assert rejected.headers["retry-after"] == "30"
+    with SessionLocal() as db:
+        db.query(InstagramWebhookJob).filter_by(event_id=message_id).delete()
+        db.commit()
+
+
 def test_instagram_webhook_queue_retries_and_completes_jobs(monkeypatch):
     import asyncio
     import json
