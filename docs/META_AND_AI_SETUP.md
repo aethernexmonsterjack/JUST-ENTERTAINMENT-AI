@@ -20,7 +20,13 @@ Meta also has a newer **Instagram Login** flow. That flow uses `graph.instagram.
    ```
 6. From the Page list, identify the Page linked to the intended Instagram Professional account. Keep its Page ID and Page access token private. Keep the Instagram Professional account ID separately.
 7. Configure the production webhook callback as `https://YOUR-DOMAIN/webhooks/instagram`, use the same private verify token in the Meta dashboard and `META_VERIFY_TOKEN`, and subscribe the Instagram/Page webhook objects and fields used by this app. At minimum, verify the Page is subscribed to the `messages` field for DMs. Webhook delivery also depends on the app/user having the corresponding granted permissions and (for external users) Advanced Access / Live Mode.
-8. In App Settings, add a valid Privacy Policy URL and Data Deletion Instructions URL. Complete business verification, data handling questions, app settings, domains and contact details requested by Meta.
+8. Configure `PUBLIC_BASE_URL=https://YOUR-DOMAIN` and `APP_OPERATOR_NAME` / `PRIVACY_CONTACT_EMAIL` in the host's secret/config manager. Confirm these public HTTPS routes render with your actual operator/contact details:
+   - Privacy Policy URL: `https://YOUR-DOMAIN/privacy`
+   - Data Deletion Instructions URL: `https://YOUR-DOMAIN/data-deletion`
+   - Meta Data Deletion Request Callback URL: `https://YOUR-DOMAIN/webhooks/meta/data-deletion`
+   - The callback returns a unique status URL under `/deletion-status?code=...`.
+9. In Meta App Dashboard → Settings → Basic / Data Deletion Requests, set the privacy policy URL and select the **Data Deletion Request Callback URL** option, then paste the callback URL above. The instructions URL can also be supplied in the app's Data Deletion Instructions field if Meta asks for it. Do not put the ordinary Instagram message webhook URL in the data deletion callback field.
+10. Complete business verification, data handling questions, app settings, domains and contact details requested by Meta.
 
 ### Runtime environment variables
 
@@ -78,6 +84,15 @@ App Review and Advanced Access cannot be automatically granted by code or by thi
 - Separate permission requests and recordings for messaging, content publishing, comments and insights where those features are requested.
 
 Do not request broad permissions "just in case". Do not use a personal consumer Instagram account for the Professional-account APIs. Do not claim that a webhook is live merely because the callback URL verifies: app mode, permission access level, Page subscription and the account's grant also control delivery.
+
+
+
+### Meta user-data deletion callback behaviour
+
+- Meta's signed-request callback verifies the HMAC-SHA256 signature with `META_APP_SECRET`, validates the algorithm and expiry, and never stores the raw app-scoped user ID (only its SHA-256 hash).
+- This codebase currently stores Instagram-scoped conversation IDs but does not retain a mapping from Meta's Facebook app-scoped user ID to those IDs. To avoid a false assurance of selective deletion, the callback currently purges the **entire active local Meta-derived inbox/creator dataset** for this single-connected-Instagram-account deployment: local messages, contacts, media analysis records, scheduled posts, processed webhook-event records, audit events and app token-addressed media files. It returns the required confirmation code and public status URL.
+- The callback does not delete Instagram/Meta copies, AI provider records, exported backups, hosting snapshots or independently stored billing/admin accounts. The operator must handle those systems under the applicable retention policy. If the app is extended to multiple customer Instagram accounts, implement a verified mapping between Meta app-scoped IDs and stored account/user IDs before using selective deletion.
+- Meta Data Deletion URL settings are distinct from the Instagram messaging Webhook callback. Both need public HTTPS URLs.
 
 ## 2. AI provider: live API access
 
