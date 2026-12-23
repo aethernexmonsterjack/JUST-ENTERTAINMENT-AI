@@ -231,6 +231,22 @@ def _is_reasoning_chat_model(model_id: str) -> bool:
     return name.startswith(("gpt-6", "o1", "o3", "o4"))
 
 
+def is_reasoning_chat_model(model_id: str) -> bool:
+    name = (model_id or "").casefold()
+    return name.startswith(("gpt-6", "o1", "o3", "o4"))
+
+
+def build_chat_completion_payload(model_id: str, messages: list[dict], max_tokens: int, temperature: float | None = None) -> dict:
+    body = {"model": model_id, "messages": messages}
+    if is_reasoning_chat_model(model_id):
+        body.update({"reasoning_effort": "none", "max_completion_tokens": max(1, int(max_tokens))})
+    else:
+        body["max_tokens"] = max(1, int(max_tokens))
+        if temperature is not None:
+            body["temperature"] = temperature
+    return body
+
+
 def _normalized_reply_lines(value: str):
     """Return readable sentence fragments for repeat checks, ignoring punctuation and emoji."""
     fragments = re.split(r"(?<=[.!?。！？])\s+|[\r\n]+", value or "")
@@ -266,7 +282,7 @@ def _reuses_recent_line(candidate: str, history=None) -> bool:
     return False
 
 
-async def _select_model(client, text: str, history=None) -> str:
+async def select_chat_model(client, text: str, history=None) -> str:
     """Choose an available provider model based on request complexity."""
     configured = (settings.ai_model or "auto").strip()
     if configured.casefold() not in {"auto", "automatic"}:
@@ -374,7 +390,7 @@ async def answer(text: str, history=None, style: str = "long_flirty"):
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(35, connect=10)) as client:
-            selected_model = await _select_model(client, text, history)
+            selected_model = await select_chat_model(client, text, history)
 
             async def generate(request_messages):
                 token_budget = {"short": 180, "normal": 480, "long": 900}[_response_length(text, history)]
