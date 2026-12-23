@@ -54,6 +54,7 @@ from app.models import (
     BillingSubscription,
     AuditEvent,
     Contact,
+    DataDeletionRequest,
     FAQEntry,
     MediaAsset,
     Message,
@@ -570,6 +571,135 @@ def data_deletion_instructions():
     <p>To request deletion of data held by this service, contact {contact_html} with the subject “Instagram data deletion request”. Include your Instagram username, the account connected to the service, and the approximate date of your interaction. Do not include your password, access token, or other login credentials.</p>
     <p>The operator will verify the request and remove the associated conversation/contact record and linked media-analysis records from the active application database. Deletion from Instagram/Meta itself must be requested through Meta/Instagram. Exported backups and copies held separately must be identified and handled by the operator under the applicable retention process.</p>
     <p>For questions about processing or correction requests, use the same privacy contact.</p>
+    </body></html>"""
+
+
+def parse_meta_signed_request(value: str) -> dict:
+    if not value or len(value) > 12000 or "." not in value:
+        raise HTTPException(status_code=400, detail="Invalid Meta signed request.")
+    if not settings.meta_app_secret:
+        raise HTTPException(status_code=503, detail="META_APP_SECRET is not configured.")
+    encoded_signature, encoded_payload = value.split(".", 1)
+    try:
+        def decode_urlsafe(part: str) -> bytes:
+            padded = part + ("=" * (-len(part) % 4))
+            return base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
+        supplied_signature = decode_urlsafe(encoded_signature)
+        payload_bytes = decode_urlsafe(encoded_payload)
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except (ValueError, UnicodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Malformed Meta signed request.")
+    expected_signature = hmac.new(
+        settings.meta_app_secret.encode("utf-8"),
+        encoded_payload.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    if not hmac.compare_digest(supplied_signature, expected_signature):
+        raise HTTPException(status_code=401, detail="Meta signed request signature is invalid.")
+    if not isinstance(payload, dict) or str(payload.get("algorithm", "")).upper() != "HMAC-SHA256":
+        raise HTTPException(status_code=400, detail="Unsupported Meta signed request algorithm.")
+    user_id = str(payload.get("user_id") or "").strip()
+    if not user_id or len(user_id) > 256:
+        raise HTTPException(status_code=400, detail="Meta signed request does not contain a valid user ID.")
+    expires = int(payload.get("expires") or 0)
+    if expires and expires < int(time.time()):
+        raise HTTPException(status_code=401, detail="Meta signed request has expired.")
+    return {"user_id": user_id}
+
+
+@app.post("/webhooks/meta/data-deletion")
+async def meta_data_deletion_callback(req: Request, db: Session = Depends(get_db)):
+    form = await req.form()
+    signed_request = str(form.get("signed_request") or "")
+    claims = parse_meta_signed_request(signed_request)
+
+    base_url = settings.public_base_url.strip().rstrip("/") or str(req.base_url).rstrip("/")
+    if not is_public_https_url(base_url):
+        raise HTTPException(
+            status_code=503,
+            detail="Set PUBLIC_BASE_URL to the public HTTPS application origin before enabling Meta data deletion callbacks.",
+        )
+
+    app_user_hash = hashlib.sha256(claims["user_id"].encode("utf-8")).hexdigest()
+    deletion = db.scalar(
+        select(DataDeletionRequest)
+        .where(DataDeletionRequest.app_user_id_hash == app_user_hash)
+        .order_by(DataDeletionRequest.requested_at.desc())
+        .limit(1)
+    )
+    if deletion is None:
+        deletion = DataDeletionRequest(
+            confirmation_code=secrets.token_hex(16),
+            app_user_id_hash=app_user_hash,
+            status="processing",
+            details="The single-connected-Instagram-account data model requires a conservative purge of all local Meta-derived inbox and creator records.",
+        )
+        db.add(deletion)
+        db.flush()
+    else:
+        deletion.status = "processing"
+        deletion.requested_at = datetime.now(timezone.utc)
+
+    # The app stores Instagram-scoped contact IDs but does not persist the Facebook
+    # app-scoped ID that Meta sends here. This deployment supports one linked IG
+    # account, so it purges the complete local Meta-derived dataset rather than
+    # risk leaving any of that account's platform data behind.
+    message_count = int(db.scalar(select(func.count(Message.id))) or 0)
+    contact_count = int(db.scalar(select(func.count(Contact.user_id))) or 0)
+    media_count = int(db.scalar(select(func.count(MediaAsset.id))) or 0)
+    post_count = int(db.scalar(select(func.count(ScheduledPost.id))) or 0)
+    db.execute(delete(Message))
+    db.execute(delete(Contact))
+    db.execute(delete(MediaAsset))
+    db.execute(delete(ScheduledPost))
+    db.execute(delete(ProcessedWebhookEvent))
+    db.execute(delete(AuditEvent))
+
+    # Remove only files created by this app's random 128-bit media-token scheme.
+    removed_files = 0
+    allowed_extensions = {".aac", ".m4a", ".mp3", ".ogg", ".wav", ".webm", ".png", ".jpg", ".jpeg", ".webp"}
+    for path in VOICE_UPLOAD_DIR.iterdir():
+        if path.is_symlink() or not path.is_file():
+            continue
+        if re.fullmatch(r"[0-9a-f]{32}", path.stem) and path.suffix.lower() in allowed_extensions:
+            try:
+                path.unlink()
+                removed_files += 1
+            except OSError:
+                logger.warning("Could not remove app media file during Meta data deletion")
+
+    deletion.status = "completed"
+    deletion.deleted_messages = message_count
+    deletion.deleted_contacts = contact_count
+    deletion.deleted_media_records = media_count
+    deletion.deleted_scheduled_posts = post_count
+    deletion.completed_at = datetime.now(timezone.utc)
+    deletion.details = (
+        "Completed: local messages, contacts, media records, scheduled posts, processed webhook events, "
+        f"audit events and {removed_files} app-token media files were removed. Exported backups, Meta/Instagram "
+        "copies, provider-side processing records and hosting snapshots are outside this active database purge."
+    )
+    db.commit()
+
+    status_url = base_url + "/deletion-status?code=" + deletion.confirmation_code
+    return {"url": status_url, "confirmation_code": deletion.confirmation_code}
+
+
+@app.get("/deletion-status", response_class=HTMLResponse)
+def meta_deletion_status(code: str, db: Session = Depends(get_db)):
+    if not re.fullmatch(r"[0-9a-f]{32}", code or ""):
+        raise HTTPException(status_code=404, detail="Deletion request not found.")
+    deletion = db.get(DataDeletionRequest, code)
+    if not deletion:
+        raise HTTPException(status_code=404, detail="Deletion request not found.")
+    details = html_escape(deletion.details or "")
+    status = html_escape(deletion.status or "unknown")
+    completed = html_escape(deletion.completed_at.isoformat() if deletion.completed_at else "Processing")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Data Deletion Status</title>
+    <style>body{{font:16px/1.65 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#222}}.status{{font-weight:700;text-transform:uppercase}}</style></head><body>
+    <h1>Data Deletion Request</h1><p class="status">Status: {status}</p><p>Completed at: {completed}</p><p>{details}</p>
+    <p>This status refers to records in the active application database only. Copies controlled by Meta/Instagram, third-party providers, exported backups or hosting snapshots require separate handling.</p>
     </body></html>"""
 
 
