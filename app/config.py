@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     meta_access_token: str = ""
     instagram_account_id: str = ""
     privacy_contact_email: str = ""
+    app_operator_name: str = ""
     meta_graph_version: str = "v27.0"
     meta_api_host: str = "graph.facebook.com"
     media_upload_dir: str = "./data/uploads"
