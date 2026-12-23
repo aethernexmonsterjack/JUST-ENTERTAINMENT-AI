@@ -69,7 +69,7 @@ Set `AI_CUSTOM_PROVIDERS_JSON` to a JSON array. Each entry needs an `id`, `name`
 
 ## Keep media features working
 
-This router is for OpenAI-compatible text chat completions. Existing `AI_API_KEY` and `AI_BASE_URL` remain the compatibility route for the current image-generation, image-editing, vision and audio-transcription integrations. A chat API key does not automatically include access to those separate capabilities. For media features, configure a provider/key that explicitly supports their endpoints and model types.
+This router is for OpenAI-compatible text chat completions. `AI_API_KEY` and `AI_BASE_URL` are the compatibility route for image generation, image editing, vision and audio transcription. When `AI_API_KEY` is blank but `OPENAI_API_KEY` is configured, the app reuses `OPENAI_API_KEY` and `OPENAI_BASE_URL` for these OpenAI-only media/creator routes; a dedicated `AI_API_KEY` always takes priority. Other providers' chat keys do not automatically grant access to OpenAI media endpoints. Your provider account must still have access/credits for the selected media models.
 
 ## Secure setup
 
